@@ -37,6 +37,14 @@ interface PendingMove {
    */
   transformed?: boolean;
 
+  /**
+   * Everything a speed comparison reads, as of when this mover was picked to act -- which is when its
+   * place ahead of the next mover was decided (gen 8+ re-sorts the queue after every action). The
+   * end-of-turn state the pairs used to read misses a Trick Room/Tailwind that ended in the residuals
+   * (inverting the order) and a Speed boost the next mover only gained from this move (Steam Engine).
+   */
+  orderContext?: SpeedOrderContext;
+
   // the turn's history as the sim reads it when this move runs (see turnHistoryPowerDoubled())
   lastTurnFailed?: boolean;
   sideFaintedLastTurn?: boolean;
@@ -150,6 +158,15 @@ const turnHistoryPowerDoubled = (
     default: return undefined;
   }
 };
+
+interface SpeedOrderContext {
+  trickRoom: boolean;
+  tailwind: Set<CalcdexPlayerKey>;
+  field: HackmonsInferenceFieldSnapshot;
+  boosts: Map<string, Showdown.StatsTableNoHp>;
+  status: Map<string, Showdown.PokemonStatus | ''>;
+  pokemon: Map<string, HackmonsInferencePokemonSnapshot>;
+}
 
 const cloneBoosts = (
   boosts?: Partial<Showdown.StatsTableNoHp>,
@@ -561,12 +578,21 @@ const processChunk = (
       const activeMoves = moveOrder.filter((move) => !!move.attackerId && !!move.moveName);
 
       for (let i = 0; i < activeMoves.length - 1; i++) {
-        const fasterMove = activeMoves[i];
-        const slowerMove = activeMoves[i + 1];
+        const firstMove = activeMoves[i];
+        const secondMove = activeMoves[i + 1];
 
-        if (fasterMove.attackerId === slowerMove.attackerId) {
+        if (firstMove.attackerId === secondMove.attackerId) {
           continue;
         }
+
+        const context = firstMove.orderContext;
+        const trickRoom = !!context?.trickRoom;
+        // under Trick Room the first mover is the SLOWER one: swapped here, every consumer keeps
+        // reading "attacker outsped defender"
+        const [fasterMove, slowerMove] = trickRoom ? [secondMove, firstMove] : [firstMove, secondMove];
+        const boostsOf = (move: PendingMove) => (move === firstMove ? move.boosts : context?.boosts.get(move.attackerId));
+        const statusOf = (move: PendingMove) => (move === firstMove ? move.status : context?.status.get(move.attackerId) ?? move.status);
+        const snapshotOf = (move: PendingMove) => clonePokemonSnapshot(context?.pokemon.get(move.attackerId));
 
         events.push({
           eventType: 'speed',
@@ -584,20 +610,21 @@ const processChunk = (
           slowerMoveName: slowerMove.moveName,
           attackerStint: fasterMove.attackerStint,
           defenderStint: slowerMove.attackerStint,
-          speedOrderSuppressed: state.trickRoomActive
-            || tailwindState.has(fasterMove.attackerKey)
-            || tailwindState.has(slowerMove.attackerKey)
+          speedOrderSuppressed: !context
             || !!fasterMove.orderForced
             || !!slowerMove.orderForced
             || !!fasterMove.transformed
             || !!slowerMove.transformed,
-          attackerBoosts: cloneBoosts(fasterMove.boosts),
-          defenderBoosts: cloneBoosts(slowerMove.boosts),
-          attackerStatus: fasterMove.status,
-          defenderStatus: slowerMove.status,
-          field: cloneFieldSnapshot(fieldState),
-          attackerSnapshot: getPokemonSnapshot(pokemonState, fasterMove.attackerId),
-          defenderSnapshot: getPokemonSnapshot(pokemonState, slowerMove.attackerId),
+          trickRoom: trickRoom || undefined,
+          attackerBoosts: cloneBoosts(boostsOf(fasterMove)),
+          defenderBoosts: cloneBoosts(boostsOf(slowerMove)),
+          attackerStatus: statusOf(fasterMove),
+          defenderStatus: statusOf(slowerMove),
+          attackerSide: { isTailwind: !!fasterMove.attackerKey && !!context?.tailwind.has(fasterMove.attackerKey) },
+          defenderSide: { isTailwind: !!slowerMove.attackerKey && !!context?.tailwind.has(slowerMove.attackerKey) },
+          field: cloneFieldSnapshot(context?.field || fieldState),
+          attackerSnapshot: snapshotOf(fasterMove),
+          defenderSnapshot: snapshotOf(slowerMove),
           rawLine: `|speed|${fasterMove.attackerName}|${fasterMove.moveName}|${slowerMove.attackerName}|${slowerMove.moveName}`,
         });
       }
@@ -653,6 +680,14 @@ const processChunk = (
           attackerStint: (attacker.slot ? activeSlotStintState.get(attacker.slot) : null) || activeStintState.get(attacker.id) || 0,
           orderForced: orderForcedIds.has(attacker.id),
           transformed: transformedState.has(attacker.id),
+          orderContext: outOfOrder ? undefined : {
+            trickRoom: state.trickRoomActive,
+            tailwind: new Set(tailwindState),
+            field: cloneFieldSnapshot(fieldState),
+            boosts: new Map([...boostState].map(([id, boosts]) => [id, cloneBoosts(boosts)])),
+            status: new Map(statusState),
+            pokemon: new Map([...pokemonState.keys()].map((id) => [id, getPokemonSnapshot(pokemonState, id)])),
+          },
           lastTurnFailed: moveResultState.get(attacker.id)?.lastTurn === false,
           sideFaintedLastTurn: !!attacker.playerKey && faintedLastTurnState.has(attacker.playerKey),
           statsLoweredThisTurn: statsLoweredIds.has(attacker.id),

@@ -989,6 +989,83 @@ if (MODE === 'forward') {
   results.push({ ...noRain, ok: noRain.modifiers.length > 0 });
 
   FAILED = results.some((result) => !result.ok);
+} else if (MODE === 'speedcontext') {
+  // the known mon's Speed AS OF the order: its side's Tailwind, the item it held then, its real (server)
+  // stats; and a Trick Room pair (already swapped by the parser) whose first mover may have been a
+  // silent priority raise. Vaporeon (166 Spe) / Deoxys-Attack (336) are ours; Mew spans 184..328.
+  const order = ({ id, faster, fasterMove, slower, slowerMove, ...rest }) => ({
+    eventType: 'speed', id, turn: 1,
+    attackerKey: faster === 'Mew' ? 'p2' : 'p1', defenderKey: slower === 'Mew' ? 'p2' : 'p1',
+    attackerId: (faster === 'Mew' ? 'p2a: ' : 'p1a: ') + faster, defenderId: (slower === 'Mew' ? 'p2a: ' : 'p1a: ') + slower,
+    attackerName: (faster === 'Mew' ? 'p2: ' : 'p1: ') + faster, defenderName: (slower === 'Mew' ? 'p2: ' : 'p1: ') + slower,
+    moveName: fasterMove, slowerMoveName: slowerMove, rawLine: '|move|', ...rest,
+  });
+  const speState = (suffix, vaporeonPatch = {}) => {
+    const state = createState(suffix);
+
+    return {
+      ...state,
+      p1: {
+        ...state.p1,
+        pokemon: state.p1.pokemon.map((mon) => {
+          const serverStats = calcPokemonSpreadStats(state.format, mon);
+          const patched = mon.speciesForme === 'Vaporeon' ? { ...mon, ...vaporeonPatch } : mon;
+
+          return { ...patched, serverStats, spreadStats: calcPokemonSpreadStats(state.format, patched) };
+        }),
+      },
+      p2: { ...state.p2, pokemon: state.p2.pokemon.map((mon) => ({ ...mon, ability: '', dirtyAbility: null, item: '', dirtyItem: null })) },
+    };
+  };
+  const speNature = { Timid: 1.1, Hasty: 1.1, Jolly: 1.1, Naive: 1.1, Brave: 0.9, Relaxed: 0.9, Quiet: 0.9, Sassy: 0.9 };
+  const summarize = (name, state, events) => {
+    const estimate = (Object.values(inferHackmonsSpread(state, events, 0))[0] || {}).estimate || {};
+    const speStat = estimate.ivs && estimate.evs
+      ? Math.floor((Math.floor(((2 * 100 + estimate.ivs.spe + Math.floor(estimate.evs.spe / 4)) * 100) / 100) + 5) * (speNature[estimate.nature] || 1))
+      : null;
+
+    return { name, speStat, modifiers: (estimate.inferredModifiers || []).map((m) => m.modifier?.id + (m.adopted ? ' (adopted)' : '')), speedNotes: estimate.speedNotes || [] };
+  };
+  const bodySlam = damageEvent({ id: 'bs', turn: 1, moveName: 'Body Slam', damage: 70, target: 'Vaporeon' });
+  const vaporeonFirst = (id, extra = {}) => order({ id, faster: 'Vaporeon', fasterMove: 'Waterfall', slower: 'Mew', slowerMove: 'Body Slam', ...extra });
+
+  // our Tailwind doubles Vaporeon to 332: moving first caps Mew at <= 332, reachable
+  const tailwind = summarize('our-tailwind', speState('tailwind'), [bodySlam, vaporeonFirst('t1', { attackerSide: { isTailwind: true } })]);
+  results.push({ ...tailwind, ok: !tailwind.modifiers.length });
+
+  // Trick Room, swapped by the parser: Mew moved FIRST with a Status move, which an unrevealed
+  // Prankster may have raised -- unreadable, not "Mew <= 166"
+  const trickRoom = summarize('trick-room-prankster-first', speState('trickroom'), [
+    bodySlam,
+    order({ id: 'tr1', faster: 'Vaporeon', fasterMove: 'Waterfall', slower: 'Mew', slowerMove: 'Thunder Wave', trickRoom: true }),
+  ]);
+  results.push({ ...trickRoom, ok: !trickRoom.modifiers.length });
+
+  // our Vaporeon held a Choice Scarf then (249), Knocked Off since: the order caps Mew at <= 249
+  const lostScarf = summarize('our-scarf-lost-later', speState('lostscarf', { item: '', prevItem: 'Choice Scarf' }), [
+    bodySlam,
+    vaporeonFirst('s1', { attackerSnapshot: { itemLost: false } }),
+  ]);
+  results.push({ ...lostScarf, ok: !lostScarf.modifiers.length });
+
+  // a Calcdex edit of our Vaporeon's spread (Timid 252 Spe) is not its real 166 Spe: moving first
+  // is still infeasible for every Mew, so a Speed-lowering class must be proposed
+  const edited = summarize('our-spread-edited-in-calcdex', speState('edited', { nature: 'Timid', evs: stats(0, 0, 0, 0, 0, 252) }), [
+    bodySlam,
+    vaporeonFirst('e1'),
+  ]);
+  results.push({ ...edited, ok: edited.modifiers.length > 0 });
+
+  // many one-sided orders, Mew between 166 and 336: no evidence favours any Speed inside the window,
+  // so the estimate must not be dragged onto either bound
+  const window = summarize('no-bound-hugging', speState('window'), [
+    bodySlam,
+    ...Array.from({ length: 8 }, (_, i) => order({ id: 'lo' + i, faster: 'Mew', fasterMove: 'Body Slam', slower: 'Vaporeon', slowerMove: 'Waterfall' })),
+    ...Array.from({ length: 8 }, (_, i) => order({ id: 'hi' + i, faster: 'Deoxys-Attack', fasterMove: 'Psycho Boost', slower: 'Mew', slowerMove: 'Body Slam' })),
+  ]);
+  results.push({ ...window, ok: window.speStat >= 176 && window.speStat <= 326 && !window.modifiers.length });
+
+  FAILED = results.some((result) => !result.ok);
 } else if (MODE === 'powerhistory') {
   // moves whose power doubles on something earlier in the turn. Observations come from a FORWARD
   // oracle at one fixed Mew spread with an explicit base power (independent of the code under test),

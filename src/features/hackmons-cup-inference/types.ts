@@ -245,6 +245,13 @@ export interface HackmonsInferenceEvent {
   speedOrderSuppressed?: boolean;
 
   /**
+   * Speed events only: the order was decided under Trick Room. The parser has already swapped the
+   * pair, so the attacker is still the one with the higher Speed -- but it moved second, so it's the
+   * defender's (first mover's) priority that a silent raise could explain.
+   */
+  trickRoom?: boolean;
+
+  /**
    * Whether the attacker was Dynamaxed when this move was used. A literal Max move can occur in
    * Hackmons Cup's random move pool at its placeholder power, so this must come from the log state
    * rather than the move name alone.

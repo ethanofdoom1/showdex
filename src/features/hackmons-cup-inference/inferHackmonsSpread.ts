@@ -1816,7 +1816,7 @@ const evaluateCandidateEvent = (
   };
 };
 
-// `getPokemonRawStat()`'s `spreadStats`/`serverStats` are pre-item numbers -- when the OTHER mon in a
+// `resolveSpeedEventContext()`'s `serverStats`/`spreadStats` are pre-item numbers -- when the OTHER mon in a
 // speed comparison is the auth player's own (fully known, not hypothesized) Pokemon, its real item's
 // speed effect must still be applied, or a real Choice Scarf/Iron Ball on OUR side reads as a false
 // speed contradiction on the CANDIDATE and produces a wrong modifier hypothesis (e.g. "Likely: Scarf"
@@ -1834,13 +1834,6 @@ const KnownItemSpeedMultiplier: Record<string, number> = {
 const knownItemSpeedMultiplier = (
   pokemon: CalcdexPokemon,
 ): number => KnownItemSpeedMultiplier[formatId(pokemon?.dirtyItem || pokemon?.item)] || 1;
-
-const getPokemonRawStat = (
-  pokemon: CalcdexPokemon,
-  stat: Showdown.StatName,
-): number => pokemon?.spreadStats?.[stat]
-  || pokemon?.serverStats?.[stat]
-  || (stat === 'hp' ? pokemon?.maxhp : null);
 
 const applyStatBoost = (
   stat: number,
@@ -1869,12 +1862,14 @@ const applySpeedModifiers = (
 ): number => {
   let modified = applyStatBoost(speed, boosts?.spe || 0);
 
-  if (status === 'par') {
-    modified = Math.floor(modified / 2);
+  // the sim chains every onModifySpe multiplier and rounds once, half down (modify()); paralysis is
+  // its own handler at priority -101, so it halves the RESULT -- not the other way round
+  if (multiplier && multiplier !== 1) {
+    modified = Math.ceil((modified * multiplier) - 0.5);
   }
 
-  if (multiplier) {
-    modified = Math.floor(modified * multiplier);
+  if (status === 'par') {
+    modified = Math.floor(modified / 2);
   }
 
   return modified;
@@ -2274,8 +2269,9 @@ const eventHasPriorityMismatch = (
   const slower = eventMovePriority(state, event, 'slower');
 
   // a raise only moves a mon earlier: one that still moved second at the first move's priority wasn't
-  // raised, so only the first mover's possible raise leaves the order unreadable
-  return faster.raisable
+  // raised, so only the first mover's possible raise leaves the order unreadable -- under Trick Room
+  // the parser swapped the pair, and the first mover is the event's slower side
+  return (event.trickRoom ? slower.raisable : faster.raisable)
     || faster.priority !== slower.priority
     || movesLastInBracket(state, event, 'faster')
     || movesLastInBracket(state, event, 'slower');
@@ -2325,12 +2321,16 @@ const resolveSpeedEventContext = (
       : slowerMatch.pokemon.calcdexId === candidatePokemon.calcdexId
         ? 'defender'
         : null;
-  const otherPokemon = !samePriority || !relation
-    ? null
-    : relation === 'attacker'
-      ? slowerMatch.pokemon
-      : fasterMatch.pokemon;
-  const otherRawSpe = otherPokemon ? getPokemonRawStat(otherPokemon, 'spe') : null;
+  const otherMatch = relation === 'attacker' ? slowerMatch : fasterMatch;
+  const otherSnapshot = relation === 'attacker' ? event.defenderSnapshot : event.attackerSnapshot;
+  // only our own mon's Speed is known: an opponent's is a guess (in doubles, the very estimate being
+  // fitted), and comparing against it is circular. Its item is the one held AT THE TIME (a Scarf
+  // Knocked Off later still applied), never a Calcdex edit (dirtyItem)
+  const otherPokemon = samePriority && relation && otherMatch?.playerKey === state.authPlayerKey
+    ? applyEventItem({ ...otherMatch.pokemon, dirtyItem: null }, otherSnapshot)
+    : null;
+  // serverStats are the battle's real numbers; spreadStats follow any spread edit made in the Calcdex
+  const otherRawSpe = otherPokemon ? (otherPokemon.serverStats?.spe || otherPokemon.spreadStats?.spe || null) : null;
   const otherItemSpeedMultiplier = knownItemSpeedMultiplier(otherPokemon);
 
   return {
@@ -2343,40 +2343,55 @@ interface CandidateSpeedValues {
   otherSpeed: number;
 }
 
+// the known mon's Speed as of the event: boosts, status, its event-time item & ability, observed
+// effects and Tailwind (x2, chained with the rest like the sim's onModifySpe)
+const resolveOtherSpeed = (
+  event: HackmonsInferenceEvent,
+  context: SpeedEventContext,
+): number | null => {
+  if (!context?.relation || !context.otherRawSpe) {
+    return null;
+  }
+
+  const { relation, otherRawSpe, otherItemSpeedMultiplier } = context;
+  const otherSnapshot = relation === 'attacker' ? event.defenderSnapshot : event.attackerSnapshot;
+  const otherSide = relation === 'attacker' ? event.defenderSide : event.attackerSide;
+  const otherStatus = relation === 'attacker' ? event.defenderStatus : event.attackerStatus;
+  const otherBoosts = relation === 'attacker' ? event.defenderBoosts : event.attackerBoosts;
+  const otherMultiplier = otherItemSpeedMultiplier
+    * knownAbilitySpeedMultiplier(context.otherPokemon, event.field, otherStatus, otherSnapshot)
+    * observedSpeedMultiplier(otherSnapshot)
+    * (otherSide?.isTailwind ? 2 : 1);
+
+  return applySpeedModifiers(otherRawSpe, otherBoosts, otherStatus, otherMultiplier);
+};
+
 const resolveCandidateSpeedValues = (
   event: HackmonsInferenceEvent,
   candidateSpreadStats: Partial<Showdown.StatsTable>,
   context: SpeedEventContext,
   modifierOverride?: ModifierOverride,
 ): CandidateSpeedValues | null => {
-  if (!context?.relation || !context.otherRawSpe) {
-    return null;
-  }
-
+  const otherSpeed = resolveOtherSpeed(event, context);
   const candidateRawSpe = candidateSpreadStats?.spe;
 
-  if (!candidateRawSpe) {
+  if (!otherSpeed || !candidateRawSpe) {
     return null;
   }
 
-  const { relation, otherRawSpe, otherItemSpeedMultiplier } = context;
   // modifierOverride is a HYPOTHESIS applied only to the candidate; the other (known) mon's speed
-  // instead uses its own real, already-revealed item (otherItemSpeedMultiplier) -- ignoring that (as
-  // this used to) makes a real Scarf/Iron Ball on our own side look like a speed contradiction on the
+  // instead uses its own real item at the time (resolveOtherSpeed()) -- ignoring that (as this used
+  // to) makes a real Scarf/Iron Ball on our own side look like a speed contradiction on the
   // candidate and produces a false modifier hypothesis for them instead
+  const { relation } = context;
   const candidateSnapshot = relation === 'attacker' ? event.attackerSnapshot : event.defenderSnapshot;
-  const otherSnapshot = relation === 'attacker' ? event.defenderSnapshot : event.attackerSnapshot;
-  const candidateMultiplier = (modifierOverride?.speedMultiplier || 1) * observedSpeedMultiplier(candidateSnapshot);
+  const candidateSide = relation === 'attacker' ? event.attackerSide : event.defenderSide;
+  const candidateMultiplier = (modifierOverride?.speedMultiplier || 1)
+    * observedSpeedMultiplier(candidateSnapshot)
+    * (candidateSide?.isTailwind ? 2 : 1);
   const candidateSpeed = relation === 'attacker'
     ? applySpeedModifiers(candidateRawSpe, event.attackerBoosts, event.attackerStatus, candidateMultiplier)
     : applySpeedModifiers(candidateRawSpe, event.defenderBoosts, event.defenderStatus, candidateMultiplier);
-  const otherStatus = relation === 'attacker' ? event.defenderStatus : event.attackerStatus;
-  const otherMultiplier = otherItemSpeedMultiplier
-    * knownAbilitySpeedMultiplier(context.otherPokemon, event.field, otherStatus, otherSnapshot)
-    * observedSpeedMultiplier(otherSnapshot);
-  const otherSpeed = relation === 'attacker'
-    ? applySpeedModifiers(otherRawSpe, event.defenderBoosts, event.defenderStatus, otherMultiplier)
-    : applySpeedModifiers(otherRawSpe, event.attackerBoosts, event.attackerStatus, otherMultiplier);
 
   return { candidateSpeed, otherSpeed };
 };
@@ -2387,7 +2402,7 @@ const evaluateCandidateSpeedEvent = (
   context: SpeedEventContext,
   modifierOverride?: ModifierOverride,
 ): number => {
-  if (!context?.samePriority) {
+  if (!context?.samePriority || !context.otherRawSpe) {
     return 0;
   }
 
@@ -2590,7 +2605,7 @@ const scoreCandidate = (
   speedEvents.forEach((event) => {
     const context = speedContexts.get(event.id);
 
-    if (!context?.samePriority) {
+    if (!context?.samePriority || !context.otherRawSpe) {
       return;
     }
 
@@ -4193,30 +4208,21 @@ const describeSpeedBound = (
 
     // in a speed event the attacker is the faster mon, the defender is the slower mon
     const otherName = relation === 'attacker' ? event.defenderName : event.attackerName;
-    const otherMatch = relation === 'attacker'
-      ? findPokemonByLogName(state, event.defenderName, event.defenderKey, event.defenderId)
-      : findPokemonByLogName(state, event.attackerName, event.attackerKey, event.attackerId);
-    const otherRawSpe = otherMatch?.playerKey === state.authPlayerKey
-      ? getPokemonRawStat(otherMatch.pokemon, 'spe')
-      : null;
+    const context = resolveSpeedEventContext(state, event, candidatePokemon);
     const otherBoosts = relation === 'attacker' ? event.defenderBoosts : event.attackerBoosts;
     const otherStatus = relation === 'attacker' ? event.defenderStatus : event.attackerStatus;
     const candidateBoosts = relation === 'attacker' ? event.attackerBoosts : event.defenderBoosts;
     const candidateStatus = relation === 'attacker' ? event.attackerStatus : event.defenderStatus;
-    const otherSnapshot = relation === 'attacker' ? event.defenderSnapshot : event.attackerSnapshot;
     const candidateSnapshot = relation === 'attacker' ? event.attackerSnapshot : event.defenderSnapshot;
-    // the same event-time multipliers resolveCandidateSpeedValues() scores with
-    const otherSpeedMultiplier = knownItemSpeedMultiplier(otherMatch?.pokemon)
-      * knownAbilitySpeedMultiplier(otherMatch?.pokemon, event.field, otherStatus, otherSnapshot)
-      * observedSpeedMultiplier(otherSnapshot);
-    const otherModifiedSpe = otherRawSpe
-      ? applySpeedModifiers(otherRawSpe, otherBoosts, otherStatus, otherSpeedMultiplier)
-      : null;
+    // the same event-time Speed resolveCandidateSpeedValues() scores with
+    const otherModifiedSpe = resolveOtherSpeed(event, context);
+    const candidateSide = relation === 'attacker' ? event.attackerSide : event.defenderSide;
     // a logged boost (e.g. Quark Drive) on the candidate means its EFFECTIVE Spe beat this, not its raw stat
     const speedLabel = hasSpeedModifier(otherBoosts, otherStatus)
       || hasSpeedModifier(candidateBoosts, candidateStatus)
-      || otherSpeedMultiplier !== 1
+      || (otherModifiedSpe != null && otherModifiedSpe !== context.otherRawSpe)
       || observedSpeedMultiplier(candidateSnapshot) !== 1
+      || !!candidateSide?.isTailwind
       ? 'modified Spe'
       : 'Spe';
 

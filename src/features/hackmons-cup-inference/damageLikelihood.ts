@@ -103,7 +103,10 @@ export const speedEventLogLikelihood = (
   const logRatio = Math.abs(Math.log(
     Math.max(LogFloor, otherSpeed) / Math.max(LogFloor, candidateSpeed),
   ));
-  const qContam = 0.5 - (Math.atan(logRatio / Tau) / Math.PI);
+  // a contaminated order (an unseen priority raise, ...) says nothing about Speed, so on the feasible
+  // side it's flat; decaying there too handed a Speed closer to the bound a higher score, pulling
+  // every one-sided estimate onto its bound. Only a violation decays with its size
+  const qContam = margin > 0 ? 0.5 - (Math.atan(logRatio / Tau) / Math.PI) : 0.5;
 
   return Math.log((1 - Alpha) * pModel + Alpha * qContam);
 };

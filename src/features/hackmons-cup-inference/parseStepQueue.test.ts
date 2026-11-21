@@ -532,4 +532,64 @@ describe('parseHackmonsInferenceEvents()', () => {
       critHits: [false, true, false],
     });
   });
+
+  describe('speed order context, as of when the order was decided', () => {
+    const head = [
+      '|switch|p1a: Mew|Mew, L50|100/100',
+      '|switch|p2a: Coalossal|Coalossal, L50|100/100',
+    ];
+    const speedEventsOf = (lines: string[], id: string) => parseHackmonsInferenceEvents([...head, ...lines], id)
+      .events
+      .filter((event) => event.eventType === 'speed');
+
+    it('reads a Trick Room turn inverted, even when Trick Room ends that turn', () => {
+      const [event] = speedEventsOf([
+        '|-fieldstart|move: Trick Room|[of] p1a: Mew',
+        '|turn|1',
+        '|move|p2a: Coalossal|Rock Slide|p1a: Mew',
+        '|-damage|p1a: Mew|80/100',
+        '|move|p1a: Mew|Psychic|p2a: Coalossal',
+        '|-damage|p2a: Coalossal|80/100',
+        '|-fieldend|move: Trick Room',
+        '|turn|2',
+      ], 'trick-room-ends');
+
+      // Coalossal moved first under Trick Room: Mew is the faster one
+      expect(event).toMatchObject({ attackerName: 'Mew', defenderName: 'Coalossal', trickRoom: true });
+      expect(event.speedOrderSuppressed).toBeFalsy();
+    });
+
+    it('keeps a Tailwind turn as evidence with the side marked, even when Tailwind ends that turn', () => {
+      const [event] = speedEventsOf([
+        '|-sidestart|p2: Opp|move: Tailwind',
+        '|turn|1',
+        '|move|p2a: Coalossal|Rock Slide|p1a: Mew',
+        '|-damage|p1a: Mew|80/100',
+        '|move|p1a: Mew|Psychic|p2a: Coalossal',
+        '|-damage|p2a: Coalossal|80/100',
+        '|-sideend|p2: Opp|move: Tailwind',
+        '|turn|2',
+      ], 'tailwind-ends');
+
+      expect(event).toMatchObject({ attackerName: 'Coalossal', attackerSide: { isTailwind: true }, defenderSide: { isTailwind: false } });
+      expect(event.speedOrderSuppressed).toBeFalsy();
+    });
+
+    it("takes the slower mover's boosts and the field from before the faster one moved", () => {
+      const [event] = speedEventsOf([
+        '|-weather|RainDance',
+        '|turn|1',
+        '|move|p1a: Mew|Surf|p2a: Coalossal',
+        '|-supereffective|p2a: Coalossal',
+        '|-damage|p2a: Coalossal|40/100',
+        '|-boost|p2a: Coalossal|spe|6|[from] ability: Steam Engine',
+        '|move|p2a: Coalossal|Rock Slide|p1a: Mew',
+        '|-damage|p1a: Mew|80/100',
+        '|-weather|none',
+        '|turn|2',
+      ], 'steam-engine');
+
+      expect(event).toMatchObject({ attackerName: 'Mew', defenderBoosts: { spe: 0 }, field: { weather: 'Rain' } });
+    });
+  });
 });

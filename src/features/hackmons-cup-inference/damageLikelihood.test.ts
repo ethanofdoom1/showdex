@@ -91,7 +91,11 @@ describe('damageEventLogLikelihood()', () => {
 
 describe('speedEventLogLikelihood()', () => {
   it('S1: favors a strict speed-consistent result', () => {
-    expect(speedEventLogLikelihood(-50, 200, 150)).toBeCloseTo(-0.015565953675, 9);
+    expect(speedEventLogLikelihood(-50, 200, 150)).toBeCloseTo(Math.log(0.99), 9);
+  });
+
+  it('S4: scores every speed-consistent result alike, however far past the bound', () => {
+    expect(speedEventLogLikelihood(-1, 151, 150)).toBe(speedEventLogLikelihood(-150, 300, 150));
   });
 
   it('S2: scores an exact speed tie as a coin flip', () => {
