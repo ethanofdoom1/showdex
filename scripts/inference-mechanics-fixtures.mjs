@@ -62,7 +62,8 @@ globalThis.Dex = {
       // keeps them hides every live bug that reads them off the Dex
       moves: {
         get: (id) => {
-          const move = generation.moves.get(id);
+          // the client's get() takes a name as readily as an id ('Triple Axel'); calc's only an id
+          const move = generation.moves.get(String(id).toLowerCase().replace(/[^a-z0-9]+/g, ''));
 
           if (!move) {
             return move;
@@ -78,7 +79,10 @@ globalThis.Dex = {
             mirrorcoat: -5, avalanche: -4, revenge: -4, focuspunch: -3, beakblast: -3, shelltrap: -3, vitalthrow: -1,
           }[move.id];
 
-          return negativePriority ? { ...clientShaped, priority: negativePriority } : clientShaped;
+          // ... and every real move's client entry exists, which calc's data has no field for -- every
+          // util gated on it (getMoveOverrideDefaults: hit counts, per-hit powers; getDynamicMoveType,
+          // getMaxMove, ...) silently returned nothing offline
+          return { ...clientShaped, exists: true, ...(negativePriority ? { priority: negativePriority } : null) };
         },
         [Symbol.iterator]: () => generation.moves[Symbol.iterator](),
       },

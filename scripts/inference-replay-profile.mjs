@@ -131,6 +131,11 @@ const priorities = Object.fromEntries(SimDex.moves.all().filter((move) => move.p
 
 await writeFile(logPath, JSON.stringify({ lines: p1Lines, teams, priorities }));
 
+// DUMP_LOG=<path>: the battle as p1 saw it, one protocol line per line
+if (process.env.DUMP_LOG) {
+  await writeFile(process.env.DUMP_LOG, p1Lines.join('\n') + '\n');
+}
+
 // ---- 2. the replay, against the real parser + inference ----
 const entrySource = String.raw`
 import { createHash } from 'node:crypto';
@@ -155,7 +160,8 @@ globalThis.Dex = {
       // the live client Dex has no override* move fields (see determineMoveTargets.ts)
       moves: {
         get: (id) => {
-          const move = generation.moves.get(id);
+          // the client's get() takes a name as readily as an id ('Triple Axel'); calc's only an id
+          const move = generation.moves.get(String(id).toLowerCase().replace(/[^a-z0-9]+/g, ''));
 
           if (!move) {
             return move;
@@ -165,7 +171,9 @@ globalThis.Dex = {
             overrideOffensiveStat, overrideDefensiveStat, overrideOffensivePokemon, overrideDefensivePokemon, ...clientShaped
           } = move;
 
-          return { ...clientShaped, priority: simPriorities[move.id] || 0 };
+          // every real move's client entry exists (calc's data has no such field, and every util gated
+          // on it -- getMoveOverrideDefaults' per-hit powers, getDynamicMoveType, ... -- returned nothing)
+          return { ...clientShaped, exists: true, priority: simPriorities[move.id] || 0 };
         },
         [Symbol.iterator]: () => generation.moves[Symbol.iterator](),
       },
@@ -386,6 +394,10 @@ const detail = detailMon ? (lastOutput[detailMon.calcdexId]?.estimate?.matches |
     defBoosts: Object.entries(event.defenderBoosts || {}).filter(([, v]) => v).map(([k, v]) => k + v).join(' '),
     field: Object.entries(event.field || {}).filter(([, v]) => v).map(([k, v]) => k + '=' + v).join(' '),
     snap: [event.attackerSnapshot?.abilityConfirmed && 'atkAbil', event.defenderSnapshot?.abilityConfirmed && 'defAbil'].filter(Boolean).join(' '),
+    items: JSON.stringify({
+      a: [event.attackerSnapshot?.itemLost, event.attackerSnapshot?.heldItem, event.attackerSnapshot?.consumedItem],
+      d: [event.defenderSnapshot?.itemLost, event.defenderSnapshot?.heldItem, event.defenderSnapshot?.consumedItem],
+    }),
   };
 }) : undefined;
 const speedDetail = detailMon ? finalEvents
