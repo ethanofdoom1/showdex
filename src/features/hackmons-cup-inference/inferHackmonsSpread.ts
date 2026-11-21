@@ -935,7 +935,9 @@ const applyEventPokemonSnapshot = (
     ? eventTypes?.filter((type) => type !== 'Flying')
     : null;
   const types = roostedTypes ? (roostedTypes.length ? roostedTypes : ['Normal'] as Showdown.TypeName[]) : eventTypes;
-  const abilityId = formatId(pokemon.dirtyAbility || pokemon.ability);
+  // the ability it had AT the event (its epoch's reveal, before or after), not whatever it has now
+  const eventAbility = (snapshot.revealedAbility as AbilityName) || null;
+  const abilityId = formatId(eventAbility || pokemon.dirtyAbility || pokemon.ability);
   // Protosynthesis/Quark Drive & Slow Start were on (or not) at the time of the event, whatever they are
   // now -- left to the live values, a boost active NOW was granted to every earlier hit
   const booster = PokemonBoosterAbilities.some((ability) => formatId(ability) === abilityId);
@@ -960,6 +962,7 @@ const applyEventPokemonSnapshot = (
     dirtyTeraType: null,
     terastallized: !!snapshot.terastallized,
     abilityToggled,
+    ...(eventAbility ? { ability: eventAbility, dirtyAbility: null } : null),
     // createSmogonPokemon() reads Power Trick off the volatiles (and Salt Cure, end-of-turn only)
     volatiles: snapshot.powerTrick ? { powertrick: ['powertrick'] } as unknown as CalcdexPokemon['volatiles'] : {},
     ...(booster ? { boostedStat: snapshot.boostedStat || null, dirtyBoostedStat: null } : null),
@@ -1185,7 +1188,9 @@ const resolveEventTypeContext = (
 
   const dynamicType = getDynamicMoveType({
     ...attacker,
-    ability: event.attackerSnapshot?.abilityConfirmed ? attacker.ability : null,
+    ability: event.attackerSnapshot?.abilityConfirmed
+      ? (event.attackerSnapshot.revealedAbility as AbilityName) || attacker.ability
+      : null,
     dirtyAbility: null,
     dirtyItem: null,
   }, moveName, { format: state.format, field: context.eventField });
@@ -2261,7 +2266,7 @@ const eventMovePriority = (
     return { priority: basePriority, raisable: true };
   }
 
-  const ability = formatId(pokemon?.ability);
+  const ability = formatId(snapshot?.revealedAbility || pokemon?.ability);
 
   if (galeWings && ability === 'galewings') {
     return { priority: basePriority, raisable: true };
@@ -2288,7 +2293,7 @@ const movesLastInBracket = (
     ? findPokemonByLogName(state, event.attackerName, event.attackerKey, event.attackerId)?.pokemon
     : findPokemonByLogName(state, event.defenderName, event.defenderKey, event.defenderId)?.pokemon;
   const ours = playerKey === state.authPlayerKey;
-  const ability = ours || snapshot?.abilityConfirmed ? formatId(pokemon?.ability) : null;
+  const ability = ours || snapshot?.abilityConfirmed ? formatId(snapshot?.revealedAbility || pokemon?.ability) : null;
   const item = ours ? formatId(pokemon?.item) : snapshot?.itemConfirmed && !snapshot.itemLost ? snapshot.revealedItem : null;
   const moveName = side === 'faster' ? event.moveName : event.slowerMoveName;
   const status = (getGenDexForFormat(state.format)?.moves.get(formatId(moveName) as never) as { category?: string; })?.category === 'Status';
@@ -2372,13 +2377,21 @@ const resolveSpeedEventContext = (
   // fitted), and comparing against it is circular. Its item is the one held AT THE TIME (a Scarf
   // Knocked Off later still applied), never a Calcdex edit (dirtyItem)
   const otherPokemon = samePriority && relation && otherMatch?.playerKey === state.authPlayerKey
-    ? applyEventItem({ ...otherMatch.pokemon, dirtyItem: null }, otherSnapshot)
+    ? applyEventItem({
+      ...otherMatch.pokemon,
+      dirtyItem: null,
+      ...(otherSnapshot?.revealedAbility ? { ability: otherSnapshot.revealedAbility as AbilityName } : null),
+    }, otherSnapshot)
     : null;
   // serverStats are the battle's real numbers; spreadStats follow any spread edit made in the Calcdex
   const otherRawSpe = otherPokemon ? (otherPokemon.serverStats?.spe || otherPokemon.spreadStats?.spe || null) : null;
   const otherItemSpeedMultiplier = knownItemSpeedMultiplier(otherPokemon);
   const candidateSnapshot = relation === 'attacker' ? event.attackerSnapshot : event.defenderSnapshot;
-  const candidateAtEvent = relation ? applyEventItem({ ...candidatePokemon, dirtyItem: null }, candidateSnapshot) : null;
+  const candidateAtEvent = relation ? applyEventItem({
+    ...candidatePokemon,
+    dirtyItem: null,
+    ...(candidateSnapshot?.revealedAbility ? { ability: candidateSnapshot.revealedAbility as AbilityName } : null),
+  }, candidateSnapshot) : null;
 
   return {
     relation,

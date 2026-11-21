@@ -624,4 +624,36 @@ describe('parseHackmonsInferenceEvents()', () => {
 
     expect(hits).toEqual([[1, true, false], [2, true, true], [5, false, false]]);
   });
+
+  it('resolves each hit to the ability its epoch revealed, before or after it, and reverts a change on switching', () => {
+    const { events } = parseHackmonsInferenceEvents([
+      '|switch|p1a: Ferrothorn|Ferrothorn, L50|100/100',
+      '|switch|p2a: Mew|Mew, L50|100/100',
+      '|turn|1',
+      '|move|p2a: Mew|Body Slam|p1a: Ferrothorn',
+      '|-damage|p1a: Ferrothorn|90/100',
+      '|turn|2',
+      '|move|p1a: Ferrothorn|Power Whip|p2a: Mew',
+      '|-damage|p2a: Mew|70/100',
+      '|-damage|p1a: Ferrothorn|80/100|[from] ability: Rough Skin|[of] p2a: Mew',
+      '|turn|3',
+      '|move|p1a: Ferrothorn|Worry Seed|p2a: Mew',
+      '|-ability|p2a: Mew|Insomnia|[from] move: Worry Seed',
+      '|move|p2a: Mew|Body Slam|p1a: Ferrothorn',
+      '|-damage|p1a: Ferrothorn|70/100',
+      '|turn|4',
+      '|switch|p2a: Snorlax|Snorlax, L50|100/100',
+      '|turn|5',
+      '|switch|p2a: Mew|Mew, L50|70/100',
+      '|turn|6',
+      '|move|p2a: Mew|Body Slam|p1a: Ferrothorn',
+      '|-damage|p1a: Ferrothorn|60/100',
+    ], 'ability-epochs');
+
+    const mewAbilityPerHit = events
+      .filter((event) => event.eventType !== 'speed')
+      .map((event) => [event.turn, event.attackerName === 'Mew' ? event.attackerSnapshot?.revealedAbility : event.defenderSnapshot?.revealedAbility]);
+
+    expect(mewAbilityPerHit).toEqual([[1, 'Rough Skin'], [2, 'Rough Skin'], [3, 'Insomnia'], [6, 'Rough Skin']]);
+  });
 });

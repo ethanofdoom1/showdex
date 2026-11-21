@@ -908,6 +908,17 @@ if (MODE === 'forward') {
     return summarize(name, state, [hit(name, 0, 'Vaporeon', 'Mew', 'Waterfall', rolls[3]), hit(name, 1, 'Vaporeon', 'Mew', 'Waterfall', rolls[12])], truthMew, 'def');
   };
 
+  // Mew's Huge Power was revealed (its epoch's ability, resolved onto every hit in it) but Mew holds
+  // Insomnia NOW (a later Worry Seed): its hits read Huge Power, before and after the reveal alike
+  const hpTruth = { ...createState('t').p2.pokemon[0], ability: 'Huge Power', item: '', nature: 'Serious', ivs: fullIvs, evs: zeroStats };
+  const hpState = leakState('revealed-ability', {}, { ability: 'Insomnia' });
+  const hpRolls = forward(hpState, hpTruth, hpState.p1.pokemon[0], 'Body Slam', [hpState.p2, hpState.p1]);
+  const hpHit = (index, damage) => ({
+    ...hit('hp', index, 'Mew', 'Vaporeon', 'Body Slam', damage),
+    attackerSnapshot: { abilityConfirmed: true, revealedAbility: 'Huge Power' },
+  });
+  results.push(summarize('revealed-ability-not-live', hpState, [hpHit(0, hpRolls[3]), hpHit(1, hpRolls[12])], hpTruth, 'atk'));
+
   results.push(vaporeonHits('calcdex-burn-on-our-attacker', { dirtyStatus: 'brn' }));
   results.push(vaporeonHits('calcdex-move-power-edit', { moveOverrides: { Waterfall: { basePower: 150 } } }));
 

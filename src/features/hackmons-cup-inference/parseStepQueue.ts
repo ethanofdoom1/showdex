@@ -5,6 +5,7 @@ import { WeatherMap } from '@showdex/consts/dex/weather';
 import { type CalcdexPlayerKey } from '@showdex/interfaces/calc';
 import { chunkStepQueueTurns } from '@showdex/utils/battle/chunkStepQueueTurns';
 import { formatId } from '@showdex/utils/core/formatId';
+import { NoAbility } from './isInferenceFormat';
 import {
   type HackmonsDamageEffectiveness,
   type HackmonsInferenceEvent,
@@ -255,6 +256,8 @@ const clonePokemonSnapshot = (
   boostedStat: snapshot?.boostedStat || null,
   slowStart: !!snapshot?.slowStart,
   powerTrick: !!snapshot?.powerTrick,
+  abilityEpoch: snapshot?.abilityEpoch || undefined,
+  revealedAbility: snapshot?.revealedAbility || undefined,
   flashFire: !!snapshot?.flashFire,
   teraShell: snapshot?.teraShell || undefined,
 });
@@ -341,6 +344,8 @@ interface ChunkMutableState {
   // held then (null: none) -- a swap is where the log names what BOTH mons were holding before it
   itemEpochState: Map<string, number>;
   itemHistoryState: Map<string, (string | null)[]>;
+  // per mon, the ability revealed for each ability epoch (see the snapshot's `abilityEpoch`)
+  abilityHistoryState: Map<string, string[]>;
 }
 
 const createParserState = (): ChunkMutableState => ({
@@ -375,6 +380,7 @@ const createParserState = (): ChunkMutableState => ({
   faintedLastTurnState: new Set(),
   itemEpochState: new Map(),
   itemHistoryState: new Map(),
+  abilityHistoryState: new Map(),
   fieldState: {
     weather: null,
     terrain: null,
@@ -427,6 +433,7 @@ const cloneParserState = (
   faintedLastTurnState: new Set(state.faintedLastTurnState),
   itemEpochState: new Map(state.itemEpochState),
   itemHistoryState: new Map([...state.itemHistoryState].map(([id, items]) => [id, [...items]])),
+  abilityHistoryState: new Map([...state.abilityHistoryState].map(([id, abilities]) => [id, [...abilities]])),
 });
 
 // processes a single turn-chunk against the running (mutable) parser state, returning just that
@@ -463,6 +470,7 @@ const processChunk = (
     faintedLastTurnState,
     itemEpochState,
     itemHistoryState,
+    abilityHistoryState,
   } = state;
 
   const events: HackmonsInferenceEvent[] = [];
@@ -632,9 +640,68 @@ const processChunk = (
       }
     };
 
+    // an ability revealed for the mon's current epoch, or (change) a new epoch starting with it
+    const recordAbility = (pokemonId: string, name: string, change?: boolean) => {
+      if (!pokemonId || !name) {
+        return;
+      }
+
+      const snapshot = clonePokemonSnapshot(pokemonState.get(pokemonId));
+      const history = abilityHistoryState.get(pokemonId) || [];
+      const epoch = change ? Math.max(1, history.length) : snapshot.abilityEpoch || 0;
+
+      history[epoch] = name;
+      abilityHistoryState.set(pokemonId, history);
+      pokemonState.set(pokemonId, { ...snapshot, abilityConfirmed: true, abilityEpoch: epoch || undefined });
+    };
+
     steps.forEach((step, stepIndex) => {
       const parts = step.split('|');
       const type = parts[1];
+      const fromTag = parts.find((part) => part.startsWith('[from]'))?.replace(/^\[from\]\s*/, '') || '';
+      const ofToken = parts.find((part) => part.startsWith('[of]'))?.replace(/^\[of\]\s*/, '') || '';
+      const fromAbility = /^ability:\s*(.+)$/i.exec(fromTag)?.[1] || '';
+
+      // abilities: `-ability` with a [from] is a CHANGE (Trace, Receiver, Role Play, Worry Seed, ...),
+      // without one a reveal; elsewhere a [from] ability tag reveals its owner's -- the [of] mon where the
+      // sim names one on these lines, else the line's own (`-heal` & Pickpocket/Magician `-item` name the
+      // other mon as [of], so they're left out)
+      if (type === '-ability') {
+        if (fromTag) {
+          // Trace/Receiver/Power of Alchemy name the changer's own previous ability; Trace & Role Play
+          // reveal the [of] mon's
+          if (fromAbility && formatId(fromAbility) !== formatId(parts[3])) {
+            recordAbility(parsePokemonToken(parts[2]).id, fromAbility);
+          }
+
+          if (ofToken && /^(ability:\s*trace|move:\s*role play|move:\s*doodle)$/i.test(fromTag)) {
+            recordAbility(parsePokemonToken(ofToken).id, parts[3]);
+          }
+
+          recordAbility(parsePokemonToken(parts[2]).id, parts[3], true);
+        } else {
+          recordAbility(parsePokemonToken(parts[2]).id, parts[3]);
+        }
+      } else if (type === '-endability') {
+        recordAbility(parsePokemonToken(parts[2]).id, parts[3]);
+        recordAbility(parsePokemonToken(parts[2]).id, NoAbility, true);
+      } else if (type === '-activate' && /^move:\s*skill swap$/i.test(parts[3] || '')) {
+        // `-activate|SOURCE|move: Skill Swap|TARGET'S|SOURCE'S|[of] TARGET` (both blank between allies)
+        const source = parsePokemonToken(parts[2]).id;
+        const target = parsePokemonToken(ofToken).id;
+
+        if (parts[4] && parts[5]) {
+          recordAbility(source, parts[5]);
+          recordAbility(target, parts[4]);
+          recordAbility(source, parts[4], true);
+          recordAbility(target, parts[5], true);
+        }
+      } else if (fromAbility && (
+        ['-weather', '-fieldstart', '-immune', '-damage', '-status', '-boost', '-unboost', '-start'].includes(type)
+          || (type === '-item' && formatId(fromAbility) === 'frisk')
+      )) {
+        recordAbility(parsePokemonToken(ofToken || parts[2]).id, fromAbility);
+      }
 
       if (type === 'move') {
         flushPendingDamageEvents();
@@ -761,7 +828,9 @@ const processChunk = (
               typeChanged: false,
               // once revealed, the ability/item stay known even after switching out (unlike types,
               // which do revert to base on switch)
-              abilityConfirmed: !!snapshot.abilityConfirmed,
+              // an ability changed since (Skill Swap, ...) reverts on switching out: only the one it entered
+              // with is still known
+              abilityConfirmed: !!abilityHistoryState.get(pokemon.id)?.[0] || (!!snapshot.abilityConfirmed && !snapshot.abilityEpoch),
               itemConfirmed: !!snapshot.itemConfirmed,
               revealedItem: snapshot.revealedItem || null,
               itemLost: !!snapshot.itemLost,
@@ -900,6 +969,7 @@ const processChunk = (
         const ability = effectId(parts[3]);
 
         if (pokemon.id) {
+          recordAbility(pokemon.id, (parts[3] || '').replace(/^ability:\s*/i, ''));
           pokemonState.set(pokemon.id, {
             ...clonePokemonSnapshot(pokemonState.get(pokemon.id)),
             abilityConfirmed: true,
@@ -1113,19 +1183,12 @@ const processChunk = (
           survivalCapIds.add(pokemon.id);
         }
 
-        if (pokemon.id) {
-          pokemonState.set(pokemon.id, {
-            ...clonePokemonSnapshot(pokemonState.get(pokemon.id)),
-            abilityConfirmed: true,
-          });
-        }
-
         return;
       }
 
       // direct item reveals (Group 6 ground truth) -- `-item` (e.g. Frisk/Trick exposing it) and
       // `-enditem` (consumption/Knock Off) both confirm what the mon WAS holding. Applied forward-only
-      // like `abilityConfirmed` above (events already parsed aren't retroactively updated); a
+      // (events already parsed aren't retroactively updated, unlike abilities); a
       // revealed-then-consumed item incorrectly still reads as held for later events -- known,
       // documented limitation (spec §2 "item consumption timelines")
       if (type === '-activate' && ['trick', 'switcheroo'].includes(effectId(parts[3]))) {
@@ -1709,6 +1772,35 @@ const resolveSwappedItems = (
   ));
 };
 
+// abilities don't change on their own: an event before its epoch's reveal had that ability all the same
+const resolveRevealedAbilities = (
+  events: HackmonsInferenceEvent[],
+  history: Map<string, string[]>,
+): HackmonsInferenceEvent[] => {
+  if (!history.size) {
+    return events;
+  }
+
+  const resolve = (
+    pokemonId: string,
+    snapshot: HackmonsInferencePokemonSnapshot,
+  ): HackmonsInferencePokemonSnapshot => {
+    const ability = snapshot ? history.get(pokemonId)?.[snapshot.abilityEpoch || 0] : undefined;
+
+    return ability ? { ...snapshot, abilityConfirmed: true, revealedAbility: ability } : snapshot;
+  };
+
+  return events.map((event) => (
+    history.has(event.attackerId) || history.has(event.defenderId)
+      ? {
+        ...event,
+        attackerSnapshot: resolve(event.attackerId, event.attackerSnapshot),
+        defenderSnapshot: resolve(event.defenderId, event.defenderSnapshot),
+      }
+      : event
+  ));
+};
+
 export const parseHackmonsInferenceEvents = (
   stepQueue: string[],
   battleId?: string,
@@ -1800,7 +1892,10 @@ export const parseHackmonsInferenceEvents = (
   );
 
   return {
-    events: resolveSwappedItems(remapped.events, runningState.itemHistoryState),
+    events: resolveRevealedAbilities(
+      resolveSwappedItems(remapped.events, runningState.itemHistoryState),
+      runningState.abilityHistoryState,
+    ),
     ignoredEventCount: closedIgnoredCount + openIgnoredCount + remapped.ignoredEventCount,
   };
 };

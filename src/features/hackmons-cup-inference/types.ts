@@ -213,6 +213,20 @@ export interface HackmonsInferencePokemonSnapshot {
   slowStart?: boolean;
 
   /**
+   * Which of this Pokemon's abilities it had at the time: 0 is the one it entered with, and each change
+   * since its last switch-in (Skill Swap, Trace, Worry Seed, Entrainment, Gastro Acid, ...) starts the
+   * next. The parser resolves it to `revealedAbility` once that epoch's ability is revealed -- before or
+   * AFTER this event: an ability doesn't change on its own.
+   */
+  abilityEpoch?: number;
+
+  /**
+   * The ability this Pokemon had at the time, once revealed anywhere in its epoch (`'No Ability'` while
+   * suppressed). Takes the place of the live ability, which may be a later epoch's.
+   */
+  revealedAbility?: string;
+
+  /**
    * Whether Power Trick had swapped this Pokemon's Attack & Defense at the time (the live volatile is
    * whatever it is NOW).
    */
