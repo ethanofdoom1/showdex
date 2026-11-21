@@ -28,6 +28,24 @@ globalThis.Dex = {
         ...generation.species,
         get: (id) => generation.species.get(String(id).toLowerCase().replace(/[^a-z0-9]+/g, '')),
       },
+      // the live client Dex has no override* move fields (see determineMoveTargets.ts); a shim that
+      // keeps them hides every live bug that reads them off the Dex
+      moves: {
+        get: (id) => {
+          const move = generation.moves.get(id);
+
+          if (!move) {
+            return move;
+          }
+
+          const {
+            overrideOffensiveStat, overrideDefensiveStat, overrideOffensivePokemon, overrideDefensivePokemon, ...clientShaped
+          } = move;
+
+          return clientShaped;
+        },
+        [Symbol.iterator]: () => generation.moves[Symbol.iterator](),
+      },
     };
   },
 };

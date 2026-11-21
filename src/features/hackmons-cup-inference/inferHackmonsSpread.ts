@@ -3,6 +3,7 @@ import {
   type ItemName,
   type MoveName,
   type ShowdexCalcMods,
+  Move as SmogonMove,
   calculate,
 } from '@smogon/calc';
 import {
@@ -25,7 +26,12 @@ import {
 } from '@showdex/utils/calc';
 import { formatId } from '@showdex/utils/core';
 import { logger, runtimer } from '@showdex/utils/debug';
-import { getDynamicMoveType, getGenDexForFormat, getMaxMove } from '@showdex/utils/dex';
+import {
+  detectGenFromFormat,
+  getDynamicMoveType,
+  getGenDexForFormat,
+  getMaxMove,
+} from '@showdex/utils/dex';
 import {
   damageEventLogLikelihood,
   ErrorEventLogLikelihood,
@@ -1234,6 +1240,33 @@ const eventEffectivenessContradicts = (
   return !!typeContext && expectedEffectiveness(state, typeContext, typeContext.naturalType) !== event.effectiveness;
 };
 
+// Showdown's client Dex (what getGenDexForFormat() wraps live) has no override* fields at all, so
+// Body Press read as Atk, Foul Play as the user's own Atk and Psyshock as SpD -- wrong search stats
+// and, through relevantStats, a roll cache keyed on a stat the calc never reads. @smogon/calc's own
+// Move carries them (the same lookup determineMoveTargets() does for the calc itself)
+const calcMoveOverrides = new Map<string, Pick<SmogonMove, 'overrideOffensiveStat' | 'overrideDefensiveStat' | 'overrideOffensivePokemon' | 'overrideDefensivePokemon'>>();
+
+const lookupCalcMoveOverrides = (
+  format: string,
+  moveName: MoveName,
+) => {
+  const gen = detectGenFromFormat(format);
+  const key = `${gen}:${moveName}`;
+
+  if (!calcMoveOverrides.has(key)) {
+    const move = gen ? new SmogonMove(gen, moveName) : null;
+
+    calcMoveOverrides.set(key, {
+      overrideOffensiveStat: move?.overrideOffensiveStat,
+      overrideDefensiveStat: move?.overrideDefensiveStat,
+      overrideOffensivePokemon: move?.overrideOffensivePokemon,
+      overrideDefensivePokemon: move?.overrideDefensivePokemon,
+    });
+  }
+
+  return calcMoveOverrides.get(key);
+};
+
 const getMoveInfluence = (
   state: CalcdexBattleState,
   event: HackmonsInferenceEvent,
@@ -1241,21 +1274,41 @@ const getMoveInfluence = (
   category?: Showdown.MoveCategory;
   offensiveStat?: Showdown.StatNameNoHp;
   defensiveStat?: Showdown.StatNameNoHp;
+  // every stat the calc may read on each side (a dynamic-category move reads whichever is higher)
+  offensiveStats: Showdown.StatNameNoHp[];
+  defensiveStats: Showdown.StatNameNoHp[];
   offensivePokemon: 'source' | 'target';
   defensivePokemon: 'source' | 'target';
   dependsOnSpeed: boolean;
 } => {
   const move = getMoveData(state, event);
+  const overrides = move?.category ? lookupCalcMoveOverrides(state.format, event.moveName as MoveName) : null;
   const category = move?.category;
   const physical = category === 'Physical';
+  const offensiveStat = overrides?.overrideOffensiveStat || (category === 'Special' ? 'spa' : physical ? 'atk' : null);
+  let defensiveStat: Showdown.StatNameNoHp = overrides?.overrideDefensiveStat || (physical ? 'def' : category === 'Special' ? 'spd' : null);
+
+  // Wonder Room swaps both mons' raw Def and SpD (checkRawStatChanges), so a physical hit reads the
+  // defender's real SpD; Body Press's attacking Def is compensated by the calc and stays Def
+  if (event.field?.isWonderRoom && (defensiveStat === 'def' || defensiveStat === 'spd')) {
+    defensiveStat = defensiveStat === 'def' ? 'spd' : 'def';
+  }
+
+  // Photon Geyser & co. go physical when the attacker's Atk beats its SpA (Shell Side Arm also weighs
+  // the target's Def against its SpD); Tera Blast/Starstorm only once the attacker terastallized
+  const moveId = formatId(event.moveName);
+  const dynamicCategory = ['photongeyser', 'lightthatburnsthesky', 'shellsidearm'].includes(moveId)
+    || (['terablast', 'terastarstorm'].includes(moveId) && !!event.attackerSnapshot?.terastallized);
 
   return {
     category,
-    offensiveStat: move?.overrideOffensiveStat || (category === 'Special' ? 'spa' : physical ? 'atk' : null),
-    defensiveStat: move?.overrideDefensiveStat || (physical ? 'def' : category === 'Special' ? 'spd' : null),
-    offensivePokemon: move?.overrideOffensivePokemon || 'source',
-    defensivePokemon: move?.overrideDefensivePokemon || 'target',
-    dependsOnSpeed: SpeedDependentMoves.has(formatId(event.moveName)),
+    offensiveStat,
+    defensiveStat,
+    offensiveStats: dynamicCategory ? ['atk', 'spa'] : offensiveStat ? [offensiveStat] : [],
+    defensiveStats: dynamicCategory ? ['def', 'spd'] : defensiveStat ? [defensiveStat] : [],
+    offensivePokemon: overrides?.overrideOffensivePokemon || 'source',
+    defensivePokemon: overrides?.overrideDefensivePokemon || 'target',
+    dependsOnSpeed: SpeedDependentMoves.has(moveId),
   };
 };
 
@@ -2083,18 +2136,18 @@ const resolveDamageEventContext = (
   const influence = getMoveInfluence(state, { ...event, moveName });
   const relevantStats = new Set<Showdown.StatName>();
 
-  if (influence.offensiveStat && (
+  if (
     (influence.offensivePokemon === 'source' && relation === 'attacker')
       || (influence.offensivePokemon === 'target' && relation === 'defender')
-  )) {
-    relevantStats.add(influence.offensiveStat);
+  ) {
+    influence.offensiveStats.forEach((stat) => relevantStats.add(stat));
   }
 
-  if (influence.defensiveStat && (
+  if (
     (influence.defensivePokemon === 'target' && relation === 'defender')
       || (influence.defensivePokemon === 'source' && relation === 'attacker')
-  )) {
-    relevantStats.add(influence.defensiveStat);
+  ) {
+    influence.defensiveStats.forEach((stat) => relevantStats.add(stat));
   }
 
   // the candidate's HP only changes the rolls when it's the one taking damage in a %-HP battle
@@ -3779,25 +3832,24 @@ const determineSearchStats = (
       return;
     }
 
-    const influence = getMoveInfluence(state, event);
     const relation = resolveEventRelation(state, event, candidatePokemon);
+    const attacker = findPokemonByLogName(state, event.attackerName, event.attackerKey, event.attackerId)?.pokemon;
+    const influence = getMoveInfluence(state, { ...event, moveName: resolveEventMoveName(state, event, attacker) });
 
-    if (relation === 'attacker' && influence.offensivePokemon === 'source' && influence.offensiveStat) {
-      stats.add(influence.offensiveStat);
+    if (
+      (relation === 'attacker' && influence.offensivePokemon === 'source')
+        || (relation === 'defender' && influence.offensivePokemon === 'target')
+    ) {
+      influence.offensiveStats.forEach((stat) => stats.add(stat));
     }
 
-    if (relation === 'defender' && influence.offensivePokemon === 'target' && influence.offensiveStat) {
-      stats.add(influence.offensiveStat);
-    }
-
-    if (relation === 'attacker' && influence.defensivePokemon === 'source' && influence.defensiveStat) {
+    if (
+      ((relation === 'attacker' && influence.defensivePokemon === 'source')
+        || (relation === 'defender' && influence.defensivePokemon === 'target'))
+        && influence.defensiveStats.length
+    ) {
       stats.add('hp');
-      stats.add(influence.defensiveStat);
-    }
-
-    if (relation === 'defender' && influence.defensivePokemon === 'target' && influence.defensiveStat) {
-      stats.add('hp');
-      stats.add(influence.defensiveStat);
+      influence.defensiveStats.forEach((stat) => stats.add(stat));
     }
 
     if (influence.dependsOnSpeed) {

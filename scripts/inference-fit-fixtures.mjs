@@ -42,6 +42,24 @@ globalThis.Dex = {
         ...generation.species,
         get: (id) => generation.species.get(String(id).toLowerCase().replace(/[^a-z0-9]+/g, '')),
       },
+      // the live client Dex has no override* move fields (see determineMoveTargets.ts); a shim that
+      // keeps them hides every live bug that reads them off the Dex
+      moves: {
+        get: (id) => {
+          const move = generation.moves.get(id);
+
+          if (!move) {
+            return move;
+          }
+
+          const {
+            overrideOffensiveStat, overrideDefensiveStat, overrideOffensivePokemon, overrideDefensivePokemon, ...clientShaped
+          } = move;
+
+          return clientShaped;
+        },
+        [Symbol.iterator]: () => generation.moves[Symbol.iterator](),
+      },
     };
   },
 };
@@ -760,6 +778,69 @@ if (MODE === 'forward') {
   const revealedResult = coherent('revealed-ability-kept', revealed.state,
     buildModifierSelectionPayload({ selection: revealed.estimate.selection, candidateSpread: revealed.estimate }), revealed.estimate.matches || []);
   results.push({ ...revealedResult, ok: revealedResult.ok && revealedResult.calcdex.ability === 'Pure Power' });
+
+  FAILED = results.some((result) => !result.ok);
+} else if (MODE === 'movestats') {
+  // moves whose calc stat isn't the category's: Body Press (attacker's Def), Foul Play (target's Atk),
+  // Psyshock (special vs Def). The truth Mew is extreme in exactly that stat, so modelling the
+  // category's stat instead leaves it at the prior and the hits land outside the modelled range
+  const truths = {
+    'body-press': { nature: 'Bold', evs: stats(0, 0, 252, 0, 0, 0) },
+    'foul-play': { nature: 'Adamant', evs: stats(0, 252, 0, 0, 0, 0) },
+    psyshock: { nature: 'Bold', evs: stats(0, 0, 252, 0, 0, 0) },
+  };
+  const cases = [
+    { name: 'body-press', moveName: 'Body Press', mewAttacks: true, stat: 'def' },
+    { name: 'foul-play', moveName: 'Foul Play', mewAttacks: false, stat: 'atk' },
+    { name: 'psyshock', moveName: 'Psyshock', mewAttacks: false, stat: 'def' },
+  ];
+
+  cases.forEach(({ name, moveName, mewAttacks, stat }) => {
+    const state = createState('movestats-' + name);
+    state.p2.pokemon = state.p2.pokemon.map((mon) => ({ ...mon, ability: '', dirtyAbility: null, item: '', dirtyItem: null }));
+    const vaporeon = { ...state.p1.pokemon[0], ability: '', item: '' };
+    state.p1.pokemon = [vaporeon, ...state.p1.pokemon.slice(1)];
+    const truthMew = { ...state.p2.pokemon[0], nature: truths[name].nature, ivs: fullIvs, evs: truths[name].evs };
+    const [attackerMon, defenderMon] = mewAttacks ? [truthMew, vaporeon] : [vaporeon, truthMew];
+    const field = createSmogonField(state.format, state.gameType, state.field, mewAttacks ? state.p2 : state.p1, mewAttacks ? state.p1 : state.p2, [state.p1, state.p2]);
+    const attacker = createSmogonPokemon(state.format, state.gameType, attackerMon, moveName, defenderMon);
+    const defender = createSmogonPokemon(state.format, state.gameType, defenderMon, null, attackerMon);
+    const [move] = createSmogonMove(state.format, attackerMon, moveName, defenderMon, field) || [];
+    const rolls = calculate(Dex.forGen(9), attacker, defender, move, field, { hitBasePowers: null, excludeHazardsDamage: true, excludeEotDamage: true })
+      .damage.filter((v) => typeof v === 'number');
+    const a = mewAttacks ? 'p2' : 'p1';
+    const d = mewAttacks ? 'p1' : 'p2';
+    const aName = mewAttacks ? 'Mew' : 'Vaporeon';
+    const dName = mewAttacks ? 'Vaporeon' : 'Mew';
+    const hit = (id, turn, damage) => ({
+      eventType: 'damage', id, turn,
+      attackerKey: a, defenderKey: d,
+      attackerId: a + 'a: ' + aName, defenderId: d + 'a: ' + dName,
+      attackerName: a + ': ' + aName, defenderName: d + ': ' + dName,
+      moveName, damage,
+      attackerStartHp: SPECIES[aName].maxhp, attackerMaxHp: SPECIES[aName].maxhp,
+      startHp: SPECIES[dName].maxhp, endHp: SPECIES[dName].maxhp - damage, maxHp: SPECIES[dName].maxhp,
+      crit: false, effectiveness: 'neutral', rawLine: '|-damage|',
+    });
+    const events = [hit(name + '1', 1, rolls[2]), hit(name + '2', 2, rolls[13])];
+    const estimate = (Object.values(inferHackmonsSpread(state, events, 0))[0] || {}).estimate || {};
+    const matches = estimate.matches || [];
+    const truthStat = calcPokemonSpreadStats(state.format, truthMew)[stat];
+    const estimateStat = estimate.evs ? calcPokemonSpreadStats(state.format, { ...truthMew, nature: estimate.nature, ivs: estimate.ivs, evs: estimate.evs })[stat] : null;
+
+    results.push({
+      name,
+      stat,
+      truthStat,
+      estimateStat,
+      events: matches.map((m) => ({ observed: m.observedDamage, range: m.rollRange, outlier: m.outlier || null })),
+      modifiers: (estimate.inferredModifiers || []).map((m) => m.modifier?.id + (m.adopted ? ' (adopted)' : '')),
+      ok: matches.length === events.length
+        && matches.every((m) => !m.outlier && m.rollRange?.[0] <= m.observedDamage && m.observedDamage <= m.rollRange?.[1])
+        && !(estimate.inferredModifiers || []).length
+        && Math.abs(estimateStat - truthStat) <= truthStat * 0.1,
+    });
+  });
 
   FAILED = results.some((result) => !result.ok);
 } else if (MODE === 'knownparentalbond') {
