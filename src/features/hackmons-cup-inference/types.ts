@@ -29,6 +29,7 @@ export type HackmonsModifierScope =
   | 'full-hp-taken'
   | 'stab'
   | 'extra-hit'
+  | 'ignores-boosts'
   | 'spe'
   | { type: Showdown.TypeName; }
   | { types: Showdown.TypeName[]; }

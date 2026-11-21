@@ -849,6 +849,52 @@ if (MODE === 'forward') {
   });
 
   FAILED = results.some((result) => !result.ok);
+} else if (MODE === 'unaware') {
+  // Mew's (never logged) Unaware ignores our Vaporeon's stat stages: hits at +2 land at +0 damage.
+  // Against +2 alone Unaware is indistinguishable from doubled Def (Fur Coat class), so one hit is at
+  // +0 -- doubled Def would halve that one too. Observations from a forward calc of the truth Mew
+  const truthMew = { nature: 'Serious', ivs: fullIvs, evs: zeroStats, ability: 'Unaware' };
+  const unawareCase = (name, boostsPerHit) => {
+    const state = createState('unaware-' + name);
+    state.p2.pokemon = state.p2.pokemon.map((mon) => ({ ...mon, ability: '', dirtyAbility: null, item: '', dirtyItem: null }));
+    const mew = { ...state.p2.pokemon[0], ...truthMew };
+    const field = createSmogonField(state.format, state.gameType, state.field, state.p1, state.p2, [state.p1, state.p2]);
+    const hit = (index, atkBoost) => {
+      const vaporeon = { ...state.p1.pokemon[0], ability: '', item: '', boosts: { ...zeroStats, atk: atkBoost } };
+      const attacker = createSmogonPokemon(state.format, state.gameType, vaporeon, 'Waterfall', mew);
+      const defender = createSmogonPokemon(state.format, state.gameType, mew, null, vaporeon);
+      const [move] = createSmogonMove(state.format, vaporeon, 'Waterfall', mew, field) || [];
+      const rolls = calculate(Dex.forGen(9), attacker, defender, move, field, { hitBasePowers: null, excludeHazardsDamage: true, excludeEotDamage: true })
+        .damage.filter((v) => typeof v === 'number');
+      const damage = rolls[(index * 5 + 3) % 16];
+
+      return {
+        eventType: 'damage', id: name + index, turn: index + 1,
+        attackerKey: 'p1', defenderKey: 'p2', attackerId: 'p1a: Vaporeon', defenderId: 'p2a: Mew',
+        attackerName: 'p1: Vaporeon', defenderName: 'p2: Mew', moveName: 'Waterfall', damage,
+        attackerStartHp: SPECIES.Vaporeon.maxhp, attackerMaxHp: SPECIES.Vaporeon.maxhp,
+        startHp: SPECIES.Mew.maxhp, endHp: SPECIES.Mew.maxhp - damage, maxHp: SPECIES.Mew.maxhp,
+        crit: false, effectiveness: 'neutral', rawLine: '|-damage|',
+        attackerBoosts: { ...zeroStats, atk: atkBoost }, defenderBoosts: { ...zeroStats },
+      };
+    };
+    const estimate = (Object.values(inferHackmonsSpread(state, boostsPerHit.map((boost, index) => hit(index, boost)), 0))[0] || {}).estimate || {};
+
+    return {
+      name,
+      modifiers: (estimate.inferredModifiers || []).map((m) => m.modifier?.id + (m.adopted ? ' (adopted)' : '')),
+      outliers: (estimate.matches || []).filter((m) => m.outlier).length,
+    };
+  };
+
+  const boosted = unawareCase('boosted-and-plain', [2, 2, 0]);
+  results.push({ ...boosted, ok: boosted.modifiers.includes('ability-unaware (adopted)') && !boosted.outliers });
+
+  // control: no stages to ignore -- the same Unaware is invisible and nothing may be proposed
+  const plain = unawareCase('no-stages', [0, 0, 0]);
+  results.push({ ...plain, ok: !plain.modifiers.length && !plain.outliers });
+
+  FAILED = results.some((result) => !result.ok);
 } else if (MODE === 'knownparentalbond') {
   // OUR Vaporeon has a known Parental Bond and hits the inferred Mew with single-hit Waterfall: the
   // log shows 2 hits (100% + 25%). The calc only splits them that way at move.hits === 1, so the

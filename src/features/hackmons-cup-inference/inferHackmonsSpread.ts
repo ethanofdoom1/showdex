@@ -538,6 +538,10 @@ const formatModifierScope = (
 const formatModifierEffect = (
   modifier: HackmonsModifierClass,
 ): string => {
+  if (modifier.scope === 'ignores-boosts') {
+    return 'ignores the opponent\'s stat stages';
+  }
+
   const scopeLabel = formatModifierScope(modifier.scope);
   const isDamageTakenReduction = modifier.multiplier < 1 && (
     modifier.scope === 'global-def'
@@ -3279,6 +3283,57 @@ const parentalBondModifierClasses = (
   pinnedSlots: Set<'item' | 'ability'>,
 ): HackmonsModifierClass[] => (pinnedSlots.has('ability') ? [] : [ParentalBondModifier]);
 
+// Unaware ignores the OTHER side's stat stages in what a hit reads -- an attacker's offensive ones when
+// the candidate takes the hit, a defender's defensive ones when it deals it -- and is never logged.
+// Unmodelled, every hit across a boost (or drop) reads as an outlier, either direction, and drags the
+// spread with it (a replayed Dondozo: 16 of 37 hits outliers, all of them across stat stages)
+const UnawareModifier: HackmonsModifierClass = {
+  id: 'ability-unaware',
+  slot: 'ability',
+  scope: 'ignores-boosts',
+  multiplier: 1,
+  representative: 'Unaware',
+  examples: ['Unaware'],
+};
+
+const otherSideStagesRead = (
+  event: HackmonsInferenceEvent,
+  context: DamageEventContext,
+): boolean => {
+  const influence = context?.influence;
+
+  if (context?.relation === 'defender') {
+    return influence?.offensivePokemon === 'source'
+      && influence.offensiveStats.some((stat) => !!event.attackerBoosts?.[stat]);
+  }
+
+  if (context?.relation === 'attacker') {
+    return influence?.defensivePokemon === 'target'
+      && influence.defensiveStats.some((stat) => !!event.defenderBoosts?.[stat]);
+  }
+
+  return false;
+};
+
+const collectUnawareTriggers = (
+  events: HackmonsInferenceEvent[],
+  phaseOneMatches: HackmonsDamageMatch[],
+  contexts: Map<string, DamageEventContext>,
+): ModifierTrigger[] => events
+  .filter((event) => event.eventType !== 'speed')
+  .map((event) => ({
+    event,
+    context: contexts.get(event.id),
+    outlier: outlierDirection(phaseOneMatches.find((match) => match?.eventId === event.id)),
+  }))
+  .filter(({ event, context, outlier }) => !!outlier && otherSideStagesRead(event, context))
+  .map(({ event, context, outlier }) => ({
+    event,
+    context,
+    outlier,
+    feasibility: {},
+  }));
+
 interface TypeChangeTrigger {
   contradictingEventIds: string[];
 }
@@ -3391,10 +3446,11 @@ const searchModifierHypotheses = (
   jointConflictTriggers: JointConflictTrigger[],
   parentalBondTriggers: ParentalBondTrigger[],
   typeChangeTrigger: TypeChangeTrigger | null,
+  unawareTriggers: ModifierTrigger[],
   rollCache?: RollCache,
   phaseOneBest?: SpreadCandidate,
 ): { adopted?: ModifierSearchResult; possible: HackmonsInferredModifier[]; } => {
-  if (!triggers.length && !jointConflictTriggers.length && !parentalBondTriggers.length && !typeChangeTrigger) {
+  if (!triggers.length && !jointConflictTriggers.length && !parentalBondTriggers.length && !typeChangeTrigger && !unawareTriggers.length) {
     return { possible: [] };
   }
 
@@ -3426,6 +3482,10 @@ const searchModifierHypotheses = (
       .forEach((modifier) => hypotheses.set(modifier.id, modifier));
   }
 
+  if (unawareTriggers.length && !pinnedSlots.has('ability')) {
+    hypotheses.set(UnawareModifier.id, UnawareModifier);
+  }
+
   // Group 4 (-ate/Normalize): the changed type is derived from every attacker-side event this mon
   // produced, not just the trigger's own contradicting ones -- see typeChangeModifierClasses()
   if (typeChangeTrigger) {
@@ -3445,6 +3505,7 @@ const searchModifierHypotheses = (
 
   const allTriggers: ModifierTrigger[] = [
     ...triggers,
+    ...unawareTriggers.filter((trigger) => !triggers.some(({ event }) => event.id === trigger.event.id)),
     ...jointConflictTriggers.flatMap((trigger) => trigger.outlierEvents.map(({ event, context }) => ({
       event,
       context,
@@ -4429,7 +4490,10 @@ export const inferHackmonsSpread = (
     const typeChangeTrigger = phaseOneBest && candidateEvents.length
       ? collectTypeChangeTrigger(state, candidateEvents, damageContexts)
       : null;
-    const modifierSearch = (triggers.length || jointConflictTriggers.length || parentalBondTriggers.length || typeChangeTrigger)
+    const unawareTriggers = phaseOneBest && candidateEvents.length
+      ? collectUnawareTriggers(candidateEvents, phaseOneMatches, damageContexts)
+      : [];
+    const modifierSearch = (triggers.length || jointConflictTriggers.length || parentalBondTriggers.length || typeChangeTrigger || unawareTriggers.length)
       ? searchModifierHypotheses(
         state,
         candidateEvents,
@@ -4440,6 +4504,7 @@ export const inferHackmonsSpread = (
         jointConflictTriggers,
         parentalBondTriggers,
         typeChangeTrigger,
+        unawareTriggers,
         rollCache,
         phaseOneBest,
       )
