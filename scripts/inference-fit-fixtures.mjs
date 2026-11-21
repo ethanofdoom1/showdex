@@ -1144,12 +1144,13 @@ if (MODE === 'forward') {
   };
   const speNature = { Timid: 1.1, Hasty: 1.1, Jolly: 1.1, Naive: 1.1, Brave: 0.9, Relaxed: 0.9, Quiet: 0.9, Sassy: 0.9 };
   const summarize = (name, state, events) => {
-    const estimate = (Object.values(inferHackmonsSpread(state, events, 0))[0] || {}).estimate || {};
+    const mon = Object.values(inferHackmonsSpread(state, events, 0))[0] || {};
+    const estimate = mon.estimate || {};
     const speStat = estimate.ivs && estimate.evs
       ? Math.floor((Math.floor(((2 * 100 + estimate.ivs.spe + Math.floor(estimate.evs.spe / 4)) * 100) / 100) + 5) * (speNature[estimate.nature] || 1))
       : null;
 
-    return { name, speStat, modifiers: (estimate.inferredModifiers || []).map((m) => m.modifier?.id + (m.adopted ? ' (adopted)' : '')), speedNotes: estimate.speedNotes || [] };
+    return { name, speStat, modifiers: (estimate.inferredModifiers || []).map((m) => m.modifier?.id + (m.adopted ? ' (adopted)' : '')), speedNotes: mon.speedNotes || [] };
   };
   const bodySlam = damageEvent({ id: 'bs', turn: 1, moveName: 'Body Slam', damage: 70, target: 'Vaporeon' });
   const vaporeonFirst = (id, extra = {}) => order({ id, faster: 'Vaporeon', fasterMove: 'Waterfall', slower: 'Mew', slowerMove: 'Body Slam', ...extra });
@@ -1180,6 +1181,42 @@ if (MODE === 'forward') {
     vaporeonFirst('e1'),
   ]);
   results.push({ ...edited, ok: edited.modifiers.length > 0 });
+
+  // Mew's Choice Scarf was revealed (Frisk/Trick/Knock Off) -- which pins its item slot, so no Scarf
+  // hypothesis can stand in. Outspeeding our 336 Deoxys-Attack then needs only 224 raw, not an
+  // unreachable 336 (Mew's max is 328)
+  const scarfState = (suffix, mewPatch) => {
+    const state = speState(suffix);
+
+    return { ...state, p2: { ...state.p2, pokemon: state.p2.pokemon.map((mon) => ({ ...mon, ...mewPatch })) } };
+  };
+  const deoxysOutsped = (id, snapshot) => order({
+    id, faster: 'Mew', fasterMove: 'Body Slam', slower: 'Deoxys-Attack', slowerMove: 'Psycho Boost', attackerSnapshot: snapshot,
+  });
+  // (four of them: read without the Scarf, every Mew violates them and the estimate is pulled to its max)
+  const revealedScarf = summarize('their-revealed-scarf', scarfState('scarf', { item: 'Choice Scarf' }), [
+    bodySlam,
+    ...[1, 2, 3, 4].map((i) => deoxysOutsped('rs' + i, { itemConfirmed: true, revealedItem: 'choicescarf' })),
+  ]);
+  results.push({ ...revealedScarf, ok: revealedScarf.speStat <= 300 && revealedScarf.speStat >= 224 });
+
+  // ... and one Knocked Off since: held at the time, so it still applied
+  const knockedScarf = summarize('their-scarf-knocked-off-later', scarfState('knocked', { item: '', prevItem: 'Choice Scarf' }), [
+    bodySlam,
+    ...[1, 2, 3, 4].map((i) => deoxysOutsped('ks' + i, { itemLost: false })),
+  ]);
+  results.push({ ...knockedScarf, ok: knockedScarf.speStat <= 300 && knockedScarf.speStat >= 224 });
+
+  // Mew's (never logged) Swift Swim: in rain it outsped our 336 Deoxys-Attack, out of it our Tailwind
+  // Vaporeon (332) outsped it. A flat Scarf can't do both (raw >= 224 and raw <= 221); x2 in rain only can
+  const swiftSwim = summarize('their-swift-swim', speState('swiftswim'), [
+    bodySlam,
+    ...[1, 2].map((i) => order({
+      id: 'ss' + i, faster: 'Mew', fasterMove: 'Body Slam', slower: 'Deoxys-Attack', slowerMove: 'Psycho Boost', field: { weather: 'Rain' },
+    })),
+    ...[1, 2].map((i) => vaporeonFirst('sd' + i, { attackerSide: { isTailwind: true } })),
+  ]);
+  results.push({ ...swiftSwim, ok: swiftSwim.modifiers.includes('ability-spe-2-rain (adopted)') && swiftSwim.speStat >= 184 && swiftSwim.speStat <= 332 });
 
   // many one-sided orders, Mew between 166 and 336: no evidence favours any Speed inside the window,
   // so the estimate must not be dragged onto either bound

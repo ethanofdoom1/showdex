@@ -71,6 +71,13 @@ export interface HackmonsModifierClass {
    * @since 1.3.0
    */
   disqualifiers?: ('choice-lock' | 'no-recoil')[];
+
+  /**
+   * A Speed class whose `multiplier` holds only where its `representative`'s condition did at the time
+   * (Swift Swim in rain, Unburden once the item is gone, ...): the ability itself is modelled per speed
+   * pair instead of a flat multiplier on every one.
+   */
+  conditionalSpeed?: boolean;
 }
 
 export interface HackmonsModifierSelection {

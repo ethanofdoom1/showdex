@@ -354,6 +354,25 @@ const ModifierCatalog: HackmonsModifierClass[] = [
     examples: ['Slow Start'],
     pairedClassId: 'ability-atk-0.5',
   },
+  // never logged, and doubling Speed only under a condition -- read as a flat Scarf, rain turns and
+  // dry ones contradict each other
+  ...([
+    ['rain', 'Swift Swim', 2],
+    ['sun', 'Chlorophyll', 2],
+    ['sand', 'Sand Rush', 2],
+    ['snow', 'Slush Rush', 2],
+    ['electricterrain', 'Surge Surfer', 2],
+    ['itemlost', 'Unburden', 2],
+    ['status', 'Quick Feet', 1.5],
+  ] as const).map(([condition, ability, multiplier]): HackmonsModifierClass => ({
+    id: `ability-spe-${multiplier}-${condition}`,
+    slot: 'ability',
+    scope: 'spe',
+    multiplier,
+    representative: ability,
+    examples: [ability],
+    conditionalSpeed: true,
+  })),
 ];
 
 const modifierById = (
@@ -493,7 +512,7 @@ const modifierOverrideFromClass = (
   id: modifier.id,
   ...(modifier.slot === 'item' ? { item: modifier.representative as ItemName } : null),
   ...(modifier.slot === 'ability' ? { ability: modifier.representative as AbilityName } : null),
-  ...(modifier.scope === 'spe' ? { speedMultiplier: modifier.multiplier } : null),
+  ...(modifier.scope === 'spe' && !modifier.conditionalSpeed ? { speedMultiplier: modifier.multiplier } : null),
 });
 
 // null leaves the live ability & item -- revealed, else none (see NoAbility) -- as the search modelled them
@@ -540,6 +559,10 @@ const formatModifierEffect = (
 ): string => {
   if (modifier.scope === 'ignores-boosts') {
     return 'ignores the opponent\'s stat stages';
+  }
+
+  if (modifier.conditionalSpeed) {
+    return `spe ×${modifier.multiplier} while its condition holds`;
   }
 
   const scopeLabel = formatModifierScope(modifier.scope);
@@ -1914,6 +1937,12 @@ interface SpeedEventContext {
   otherRawSpe: number;
   otherItemSpeedMultiplier: number;
   otherPokemon: CalcdexPokemon;
+  // the candidate's own KNOWN Speed effects at the time: a revealed item it still held (Frisk, Trick,
+  // Knock Off reveal a Scarf -- and pin the item slot, so no hypothesis would ever stand in for it)
+  // and a revealed ability
+  candidateItemSpeedMultiplier: number;
+  candidateAtEvent: CalcdexPokemon | null;
+  candidateAbilityConfirmed: boolean;
 }
 
 // `hpOverridden` mirrors applyEventHp()'s own guard: when the event carries this side's HP, the
@@ -2348,9 +2377,18 @@ const resolveSpeedEventContext = (
   // serverStats are the battle's real numbers; spreadStats follow any spread edit made in the Calcdex
   const otherRawSpe = otherPokemon ? (otherPokemon.serverStats?.spe || otherPokemon.spreadStats?.spe || null) : null;
   const otherItemSpeedMultiplier = knownItemSpeedMultiplier(otherPokemon);
+  const candidateSnapshot = relation === 'attacker' ? event.attackerSnapshot : event.defenderSnapshot;
+  const candidateAtEvent = relation ? applyEventItem({ ...candidatePokemon, dirtyItem: null }, candidateSnapshot) : null;
 
   return {
-    relation, samePriority, otherRawSpe, otherItemSpeedMultiplier, otherPokemon,
+    relation,
+    samePriority,
+    otherRawSpe,
+    otherItemSpeedMultiplier,
+    otherPokemon,
+    candidateItemSpeedMultiplier: knownItemSpeedMultiplier(candidateAtEvent),
+    candidateAtEvent,
+    candidateAbilityConfirmed: !!candidateSnapshot?.abilityConfirmed,
   };
 };
 
@@ -2402,7 +2440,14 @@ const resolveCandidateSpeedValues = (
   const { relation } = context;
   const candidateSnapshot = relation === 'attacker' ? event.attackerSnapshot : event.defenderSnapshot;
   const candidateSide = relation === 'attacker' ? event.attackerSide : event.defenderSide;
+  const candidateStatus = relation === 'attacker' ? event.attackerStatus : event.defenderStatus;
+  // a hypothesized ability (a conditional Speed class's own condition, per pair), else a revealed one
+  const abilityHolder = modifierOverride?.ability
+    ? { ...context.candidateAtEvent, ability: modifierOverride.ability }
+    : context.candidateAbilityConfirmed ? context.candidateAtEvent : null;
   const candidateMultiplier = (modifierOverride?.speedMultiplier || 1)
+    * (modifierOverride?.item ? 1 : context.candidateItemSpeedMultiplier)
+    * (abilityHolder ? knownAbilitySpeedMultiplier(abilityHolder, event.field, candidateStatus, candidateSnapshot) : 1)
     * observedSpeedMultiplier(candidateSnapshot)
     * (candidateSide?.isTailwind ? 2 : 1);
   const candidateSpeed = relation === 'attacker'
@@ -3696,14 +3741,28 @@ const collectSpeedTrigger = (
   return null;
 };
 
+// a conditional class is only worth a search when its condition held on a pair it has to explain
 const speedModifierClassesForTrigger = (
   trigger: SpeedTrigger,
   pinnedSlots: Set<'item' | 'ability'>,
-): HackmonsModifierClass[] => (
-  trigger.direction === 'faster' ? ['item-spe-1.5'] : ['item-spe-0.5', 'ability-spe-0.5']
-)
-  .map(modifierById)
-  .filter((modifier) => modifier && !pinnedSlots.has(modifier.slot));
+  events: HackmonsInferenceEvent[],
+  speedContexts: Map<string, SpeedEventContext>,
+): HackmonsModifierClass[] => [
+  ...(trigger.direction === 'faster' ? ['item-spe-1.5'] : ['item-spe-0.5', 'ability-spe-0.5']).map(modifierById),
+  ...(trigger.direction === 'faster' ? ModifierCatalog.filter((modifier) => modifier.conditionalSpeed).filter((modifier) => (
+    trigger.contributingEventIds.some((id) => {
+      const event = events.find((candidateEvent) => candidateEvent.id === id);
+      const context = speedContexts.get(id);
+
+      return !!event && context?.relation === 'attacker' && knownAbilitySpeedMultiplier(
+        { ...context.candidateAtEvent, ability: modifier.representative as AbilityName },
+        event.field,
+        event.attackerStatus,
+        event.attackerSnapshot,
+      ) > 1;
+    })
+  )) : []),
+].filter((modifier) => modifier && !pinnedSlots.has(modifier.slot));
 
 interface SpeedModifierSearchResult {
   candidate: SpreadCandidate;
@@ -3727,7 +3786,7 @@ const searchSpeedModifierHypothesis = (
   rollCache?: RollCache,
   seedCandidate?: SpreadCandidate,
 ): { adopted?: SpeedModifierSearchResult; possible: HackmonsInferredModifier[]; } => {
-  const classes = speedModifierClassesForTrigger(trigger, pinnedSlots);
+  const classes = speedModifierClassesForTrigger(trigger, pinnedSlots, events, speedContexts);
 
   if (!classes.length) {
     return { possible: [] };
@@ -4295,6 +4354,7 @@ const describeSpeedBound = (
       || hasSpeedModifier(candidateBoosts, candidateStatus)
       || (otherModifiedSpe != null && otherModifiedSpe !== context.otherRawSpe)
       || observedSpeedMultiplier(candidateSnapshot) !== 1
+      || context?.candidateItemSpeedMultiplier !== 1
       || !!candidateSide?.isTailwind
       ? 'modified Spe'
       : 'Spe';
@@ -4323,8 +4383,9 @@ const describeSpeedBound = (
 
   // "raw" here means pre-item/ability -- the modified bound is what was actually observed, the raw
   // one is what the candidate's true (unmodified) Spe stat must be to produce it
+  // (a conditional class's multiplier held on some pairs only, so it can't be divided out of a bound)
   const rawAnnotation = (bound: number): string => (
-    adoptedSpeedModifier
+    adoptedSpeedModifier && !adoptedSpeedModifier.conditionalSpeed
       ? ` (×${adoptedSpeedModifier.multiplier} ${adoptedSpeedModifier.slot} assumed → raw ${adoptedSpeedModifier.multiplier > 1 ? '≥' : '≤'} ${Math.round(bound / adoptedSpeedModifier.multiplier)})`
       : ''
   );
