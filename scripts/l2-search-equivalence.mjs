@@ -42,7 +42,13 @@ globalThis.Dex = {
             overrideOffensiveStat, overrideDefensiveStat, overrideOffensivePokemon, overrideDefensivePokemon, ...clientShaped
           } = move;
 
-          return clientShaped;
+          // @smogon/calc's data has no negative priorities; the client's (the sim's) does
+          const negativePriority = {
+            trickroom: -7, roar: -6, whirlwind: -6, dragontail: -6, circlethrow: -6, teleport: -6, counter: -5,
+            mirrorcoat: -5, avalanche: -4, revenge: -4, focuspunch: -3, beakblast: -3, shelltrap: -3, vitalthrow: -1,
+          }[move.id];
+
+          return negativePriority ? { ...clientShaped, priority: negativePriority } : clientShaped;
         },
         [Symbol.iterator]: () => generation.moves[Symbol.iterator](),
       },

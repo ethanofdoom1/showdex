@@ -64,6 +64,28 @@ const teams = {
   ],
 };
 
+// the mechanics that read a stat other than the category's, or decide turn order other than by raw
+// Speed, on BOTH sides: Body Press, Foul Play, Psyshock, Parental Bond, Photon Geyser, Trick Room,
+// Tailwind, Wonder Room. Spreads are lopsided on purpose so the stat each move reads is the extreme one
+if (teamMode === 'mechanics') {
+  teams.p1 = [
+    set('Mew', 'Leftovers', 'Parental Bond', 'Adamant', ev(252, 252, 0, 0, 4, 0), ['Body Slam', 'Foul Play', 'Psyshock', 'Tailwind']),
+    set('Corviknight', 'Leftovers', 'Pressure', 'Impish', ev(252, 0, 252, 0, 4, 0), ['Body Press', 'Iron Defense', 'Brave Bird', 'Roost']),
+    set('Cresselia', 'Leftovers', 'Levitate', 'Relaxed', ev(252, 0, 252, 0, 4, 0), ['Trick Room', 'Psyshock', 'Moonblast', 'Moonlight']),
+    set('Whimsicott', 'Leftovers', 'Prankster', 'Timid', ev(252, 0, 0, 4, 0, 252), ['Tailwind', 'Moonblast', 'Energy Ball', 'Encore']),
+    set('Slowking', 'Leftovers', 'Regenerator', 'Calm', ev(252, 0, 4, 0, 252, 0), ['Wonder Room', 'Psychic', 'Scald', 'Slack Off']),
+    set('Blissey', 'Heavy-Duty Boots', 'Natural Cure', 'Bold', ev(252, 0, 252, 0, 4, 0), ['Seismic Toss', 'Soft-Boiled', 'Toxic', 'Flamethrower']),
+  ];
+  teams.p2 = [
+    set('Dondozo', 'Leftovers', 'Unaware', 'Impish', ev(4, 0, 252, 0, 0, 252), ['Body Press', 'Iron Defense', 'Waterfall', 'Rest']),
+    set('Kangaskhan', 'Silk Scarf', 'Parental Bond', 'Jolly', ev(0, 252, 4, 0, 0, 252), ['Double-Edge', 'Sucker Punch', 'Earthquake', 'Fake Out']),
+    set('Hatterene', 'Leftovers', 'Magic Bounce', 'Quiet', ev(252, 0, 4, 252, 0, 0), ['Trick Room', 'Psyshock', 'Dazzling Gleam', 'Mystical Fire']),
+    set('Tornadus', 'Leftovers', 'Prankster', 'Naive', ev(0, 4, 0, 252, 0, 252), ['Tailwind', 'Bleakwind Storm', 'Heat Wave', 'Foul Play']),
+    set('Necrozma', 'Leftovers', 'Prism Armor', 'Lonely', ev(0, 252, 0, 4, 0, 252), ['Photon Geyser', 'Earthquake', 'Knock Off', 'Swords Dance']),
+    set('Umbreon', 'Leftovers', 'Synchronize', 'Careful', ev(252, 0, 4, 0, 252, 0), ['Foul Play', 'Wish', 'Protect', 'Yawn']),
+  ];
+}
+
 if (teamMode === 'transform') {
   teams.p1[0] = set('Ditto', 'Leftovers', 'Limber', 'Bold', ev(252, 0, 252, 0, 4, 0), ['Transform', 'Psychic', 'Ice Beam', 'Recover']);
 }
@@ -102,7 +124,12 @@ if (errorLine) {
   throw new Error('simulator rejected the battle: ' + errorLine);
 }
 
-await writeFile(logPath, JSON.stringify({ lines: p1Lines, teams }));
+// @smogon/calc's move data has no negative priorities (Trick Room, Roar, Counter, Avalanche, Focus
+// Punch, ...); the live client Dex, built from the sim's data, has them all
+const { Dex: SimDex } = simRequire('./dist/sim');
+const priorities = Object.fromEntries(SimDex.moves.all().filter((move) => move.priority).map((move) => [move.id, move.priority]));
+
+await writeFile(logPath, JSON.stringify({ lines: p1Lines, teams, priorities }));
 
 // ---- 2. the replay, against the real parser + inference ----
 const entrySource = String.raw`
@@ -113,6 +140,8 @@ import { calcPokemonSpreadStats } from '@showdex/utils/calc';
 import { parseHackmonsInferenceEvents } from '@showdex/features/hackmons-cup-inference/parseStepQueue';
 import { inferHackmonsSpread } from '@showdex/features/hackmons-cup-inference/inferHackmonsSpread';
 
+const { priorities: simPriorities } = JSON.parse(readFileSync(${JSON.stringify(logPath)}, 'utf8'));
+
 globalThis.Dex = {
   forGen: (gen) => {
     const generation = Generations.get(gen);
@@ -122,6 +151,23 @@ globalThis.Dex = {
       species: {
         ...generation.species,
         get: (id) => generation.species.get(String(id).toLowerCase().replace(/[^a-z0-9]+/g, '')),
+      },
+      // the live client Dex has no override* move fields (see determineMoveTargets.ts)
+      moves: {
+        get: (id) => {
+          const move = generation.moves.get(id);
+
+          if (!move) {
+            return move;
+          }
+
+          const {
+            overrideOffensiveStat, overrideDefensiveStat, overrideOffensivePokemon, overrideDefensivePokemon, ...clientShaped
+          } = move;
+
+          return { ...clientShaped, priority: simPriorities[move.id] || 0 };
+        },
+        [Symbol.iterator]: () => generation.moves[Symbol.iterator](),
       },
     };
   },
@@ -318,13 +364,49 @@ const accuracy = Object.entries(lastOutput).map(([calcdexId, inference]) => {
     nature: estimate.nature + (estimate.nature === truth.nature ? '' : ' (real ' + truth.nature + ')'),
     deltaPct: Object.fromEntries(Object.keys(real).map((stat) => [stat, +((100 * (guessed[stat] - real[stat])) / real[stat]).toFixed(1)])),
     adopted: (estimate.inferredModifiers || []).filter((m) => m.adopted).map((m) => m.modifier?.id),
+    outliers: (estimate.matches || []).filter((m) => m.outlier).map((m) => m.moveName + ':' + m.outlier),
     real: truth.ability + ' @ ' + truth.item,
   };
 }).filter(Boolean);
 
+// DETAIL=<mon name>: that mon's final matches joined to their parsed events, for diagnosing outliers
+const detailName = ${JSON.stringify(process.env.DETAIL || '')};
+const detailMon = detailName ? state.p2.pokemon.find((p) => p.name === detailName) : null;
+const finalEvents = detailMon ? parseHackmonsInferenceEvents(lines, state.battleId).events : [];
+const detail = detailMon ? (lastOutput[detailMon.calcdexId]?.estimate?.matches || []).map((m) => {
+  const event = finalEvents.find((e) => e.id === m.eventId) || {};
+
+  return {
+    turn: m.turn, move: m.moveName, attacker: event.attackerName, defender: event.defenderName,
+    observed: m.observedDamage, range: m.rollRange, outlier: m.outlier || null, crit: !!event.crit,
+    atkBoosts: Object.entries(event.attackerBoosts || {}).filter(([, v]) => v).map(([k, v]) => k + v).join(' '),
+    defBoosts: Object.entries(event.defenderBoosts || {}).filter(([, v]) => v).map(([k, v]) => k + v).join(' '),
+    field: Object.entries(event.field || {}).filter(([, v]) => v).map(([k, v]) => k + '=' + v).join(' '),
+    snap: [event.attackerSnapshot?.abilityConfirmed && 'atkAbil', event.defenderSnapshot?.abilityConfirmed && 'defAbil'].filter(Boolean).join(' '),
+  };
+}) : undefined;
+const speedDetail = detailMon ? finalEvents
+  .filter((e) => e.eventType === 'speed' && [e.attackerName, e.defenderName].includes(detailName))
+  .map((e) => [e.turn, e.attackerName + ':' + e.moveName, '>', e.defenderName + ':' + e.slowerMoveName,
+    e.trickRoom ? 'TR' : '', e.speedOrderSuppressed ? 'SUPPRESSED' : '',
+    'A:' + (e.attackerBoosts?.spe || 0) + (e.attackerStatus || '') + (e.attackerSide?.isTailwind ? 'tw' : ''),
+    'D:' + (e.defenderBoosts?.spe || 0) + (e.defenderStatus || '') + (e.defenderSide?.isTailwind ? 'tw' : '')].join(' ')) : undefined;
+const perEventNotes = detailMon && ${JSON.stringify(process.env.PER_EVENT || '')} ? finalEvents
+  .filter((e) => e.eventType === 'speed' && [e.attackerName, e.defenderName].includes(detailName))
+  .map((e) => {
+    const out = inferHackmonsSpread(state, [e], 0)[detailMon.calcdexId];
+
+    return [e.turn, e.attackerName, e.moveName, e.defenderName, e.slowerMoveName, JSON.stringify(out?.speedNotes || out?.estimate?.speedNotes || [])].join(' ');
+  }) : undefined;
+const speedNotes = detailMon ? lastOutput[detailMon.calcdexId]?.speedNotes || lastOutput[detailMon.calcdexId]?.estimate?.speedNotes : undefined;
+
 process.stdout.write(JSON.stringify({
+  perEventNotes,
+  speedDetail,
+  speedNotes,
   seed: ${JSON.stringify(seed)},
   accuracy,
+  detail,
   syncMode: SYNCS,
   logLines: lines.length,
   transforms: lines.filter((line) => line.startsWith("|-transform|")).length,
