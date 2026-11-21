@@ -895,7 +895,7 @@ const applyEventPokemonSnapshot = (
   snapshot?: HackmonsInferencePokemonSnapshot,
 ): CalcdexPokemon => {
   if (!snapshot) {
-    return applyEventItem(pokemon, snapshot);
+    return applyEventItem({ ...pokemon, volatiles: {} }, snapshot);
   }
 
   const dex = getGenDexForFormat(format);
@@ -920,9 +920,11 @@ const applyEventPokemonSnapshot = (
     ? !!snapshot.boostedStat
     : abilityId === 'slowstart'
       ? !!snapshot.slowStart
-      : snapshot.typeChanged && ['protean', 'libero'].includes(abilityId)
-        ? false
-        : pokemon.abilityToggled;
+      : abilityId === 'flashfire'
+        ? !!snapshot.flashFire
+        : snapshot.typeChanged && ['protean', 'libero'].includes(abilityId)
+          ? false
+          : pokemon.abilityToggled;
 
   return applyEventItem({
     ...pokemon,
@@ -935,6 +937,8 @@ const applyEventPokemonSnapshot = (
     dirtyTeraType: null,
     terastallized: !!snapshot.terastallized,
     abilityToggled,
+    // createSmogonPokemon() reads Power Trick off the volatiles (and Salt Cure, end-of-turn only)
+    volatiles: snapshot.powerTrick ? { powertrick: ['powertrick'] } as unknown as CalcdexPokemon['volatiles'] : {},
     ...(booster ? { boostedStat: snapshot.boostedStat || null, dirtyBoostedStat: null } : null),
   }, snapshot);
 };
@@ -961,9 +965,15 @@ const applyInferencePokemonAssumptions = (
   // manual Calcdex boost edits (PokeStats arrows), which persist on the live mon across syncs. Left
   // uncleared, a user's current boost override silently replaces the HISTORICAL stages on every past
   // event's calc, skewing modeled ranges (e.g. falsely tripping the too-high outlier tagger on a hit
-  // that landed under a real self-inflicted drop). All four drop-timing/geometry combinations verify
-  // clean in e2e (which can't click the UI), so this is the only remaining override channel.
+  // that landed under a real self-inflicted drop).
   dirtyBoosts: null,
+  // the rest of the Calcdex's edits, each of which createSmogonPokemon() prefers to the battle's own
+  // value: a status set by hand would burn every past hit, an edited move's power or type rewrite it
+  dirtyStatus: null,
+  dirtyBaseStats: null,
+  dirtyTeraType: null,
+  dirtyTypes: [],
+  moveOverrides: {},
   ...(neutralizeUnconfirmedAbility ? { ability: NoAbility } : null),
   ...(modifierOverride?.item ? { item: modifierOverride.item } : null),
   ...(modifierOverride?.ability ? { ability: modifierOverride.ability } : null),
@@ -1945,7 +1955,9 @@ const damagePokemonSignature = (
   pokemon?.item,
   pokemon?.prevItem,
   spreadOverridden ? null : pokemon?.nature,
-  pokemon?.moveOverrides,
+  // moveOverrides & dirtyStatus are cleared (applyInferencePokemonAssumptions()); volatiles come from
+  // the event's snapshot (applyEventPokemonSnapshot())
+  null,
   spreadOverridden ? null : pokemon?.spreadStats,
   spreadOverridden ? null : pokemon?.ivs,
   spreadOverridden ? null : pokemon?.evs,
@@ -1953,7 +1965,7 @@ const damagePokemonSignature = (
   hpOverridden ? null : pokemon?.maxhp,
   hpOverridden ? null : pokemon?.dirtyHp,
   statusOverridden ? null : pokemon?.status,
-  pokemon?.dirtyStatus,
+  null,
   // toxicCounter (and saltcure below it in `volatiles`) only ever feed end-of-turn damage, which
   // ShowdexCalcMods excludes from every calc this file runs -- hashing a counter that ticks every
   // turn but can't move a roll only churns the cache key
@@ -1962,7 +1974,7 @@ const damagePokemonSignature = (
   faintCountOverridden ? null : pokemon?.faintCounter,
   faintCountOverridden ? null : pokemon?.dirtyFaintCounter,
   pokemon?.useMax,
-  pokemon?.volatiles,
+  null,
 ];
 
 const damageContextSignature = (

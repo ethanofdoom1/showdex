@@ -592,4 +592,36 @@ describe('parseHackmonsInferenceEvents()', () => {
       expect(event).toMatchObject({ attackerName: 'Mew', defenderBoosts: { spe: 0 }, field: { weather: 'Rain' } });
     });
   });
+
+  it('snapshots Power Trick and a lit Flash Fire as of each hit, and drops both on switching out', () => {
+    const { events } = parseHackmonsInferenceEvents([
+      '|switch|p1a: Heatran|Heatran, L50|100/100',
+      '|switch|p2a: Shuckle|Shuckle, L50|100/100',
+      '|turn|1',
+      '|move|p2a: Shuckle|Power Trick|p2a: Shuckle',
+      '|-start|p2a: Shuckle|Power Trick',
+      '|move|p1a: Heatran|Flamethrower|p2a: Shuckle',
+      '|-damage|p2a: Shuckle|90/100',
+      '|turn|2',
+      '|move|p2a: Shuckle|Flamethrower|p1a: Heatran',
+      '|-start|p1a: Heatran|ability: Flash Fire',
+      '|move|p1a: Heatran|Flamethrower|p2a: Shuckle',
+      '|-damage|p2a: Shuckle|70/100',
+      '|turn|3',
+      '|switch|p1a: Skarmory|Skarmory, L50|100/100',
+      '|switch|p2a: Mew|Mew, L50|100/100',
+      '|turn|4',
+      '|switch|p1a: Heatran|Heatran, L50|100/100',
+      '|switch|p2a: Shuckle|Shuckle, L50|70/100',
+      '|turn|5',
+      '|move|p1a: Heatran|Flamethrower|p2a: Shuckle',
+      '|-damage|p2a: Shuckle|50/100',
+    ], 'power-trick-flash-fire');
+
+    const hits = events.filter((event) => event.eventType !== 'speed').map((event) => [
+      event.turn, !!event.defenderSnapshot?.powerTrick, !!event.attackerSnapshot?.flashFire,
+    ]);
+
+    expect(hits).toEqual([[1, true, false], [2, true, true], [5, false, false]]);
+  });
 });

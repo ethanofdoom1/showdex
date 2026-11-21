@@ -849,6 +849,79 @@ if (MODE === 'forward') {
   });
 
   FAILED = results.some((result) => !result.ok);
+} else if (MODE === 'liveleaks') {
+  // state that is true NOW (or only in the Calcdex) must not rewrite past hits: a burn the user set by
+  // hand on our Vaporeon, a move power they edited, and Power Trick that Mew only used after its hits.
+  // Observations come from a forward calc of the truth WITHOUT any of it
+  const forward = (state, attackerMon, defenderMon, moveName, sides) => {
+    const field = createSmogonField(state.format, state.gameType, state.field, sides[0], sides[1], [state.p1, state.p2]);
+    const attacker = createSmogonPokemon(state.format, state.gameType, attackerMon, moveName, defenderMon);
+    const defender = createSmogonPokemon(state.format, state.gameType, defenderMon, null, attackerMon);
+    const [move] = createSmogonMove(state.format, attackerMon, moveName, defenderMon, field) || [];
+
+    return calculate(Dex.forGen(9), attacker, defender, move, field, { hitBasePowers: null, excludeHazardsDamage: true, excludeEotDamage: true })
+      .damage.filter((v) => typeof v === 'number');
+  };
+  const hit = (name, index, a, d, moveName, damage) => ({
+    eventType: 'damage', id: name + index, turn: index + 1,
+    attackerKey: a === 'Mew' ? 'p2' : 'p1', defenderKey: d === 'Mew' ? 'p2' : 'p1',
+    attackerId: (a === 'Mew' ? 'p2a: ' : 'p1a: ') + a, defenderId: (d === 'Mew' ? 'p2a: ' : 'p1a: ') + d,
+    attackerName: (a === 'Mew' ? 'p2: ' : 'p1: ') + a, defenderName: (d === 'Mew' ? 'p2: ' : 'p1: ') + d,
+    moveName, damage,
+    attackerStartHp: SPECIES[a].maxhp, attackerMaxHp: SPECIES[a].maxhp,
+    startHp: SPECIES[d].maxhp, endHp: SPECIES[d].maxhp - damage, maxHp: SPECIES[d].maxhp,
+    crit: false, effectiveness: 'neutral', rawLine: '|-damage|',
+    attackerStatus: '', defenderStatus: '', attackerSnapshot: {}, defenderSnapshot: {},
+  });
+  const summarize = (name, state, events, truthMew, stat) => {
+    const estimate = (Object.values(inferHackmonsSpread(state, events, 0))[0] || {}).estimate || {};
+    const matches = estimate.matches || [];
+    const truthStat = calcPokemonSpreadStats(state.format, truthMew)[stat];
+    const estimateStat = estimate.evs ? calcPokemonSpreadStats(state.format, { ...truthMew, nature: estimate.nature, ivs: estimate.ivs, evs: estimate.evs })[stat] : null;
+
+    return {
+      name,
+      stat,
+      truthStat,
+      estimateStat,
+      events: matches.map((m) => ({ observed: m.observedDamage, range: m.rollRange, outlier: m.outlier || null })),
+      modifiers: (estimate.inferredModifiers || []).map((m) => m.modifier?.id + (m.adopted ? ' (adopted)' : '')),
+      ok: matches.length === events.length
+        && matches.every((m) => !m.outlier)
+        && !(estimate.inferredModifiers || []).length
+        && Math.abs(estimateStat - truthStat) <= truthStat * 0.1,
+    };
+  };
+  const leakState = (name, vaporeonPatch = {}, mewPatch = {}) => {
+    const state = createState('leak-' + name);
+    state.p1.pokemon = state.p1.pokemon.map((mon) => (mon.speciesForme === 'Vaporeon' ? { ...mon, ability: '', item: '', ...vaporeonPatch } : mon));
+    state.p2.pokemon = state.p2.pokemon.map((mon) => ({ ...mon, ability: '', dirtyAbility: null, item: '', dirtyItem: null, ...mewPatch }));
+
+    return state;
+  };
+  const vaporeonHits = (name, vaporeonPatch) => {
+    const truthMew = { ...createState('t').p2.pokemon[0], ability: '', item: '', nature: 'Bold', ivs: fullIvs, evs: stats(0, 0, 252, 0, 0, 0) };
+    const state = leakState(name, vaporeonPatch);
+    const cleanVaporeon = { ...state.p1.pokemon[0], ...Object.fromEntries(Object.keys(vaporeonPatch).map((k) => [k, k === 'moveOverrides' ? {} : null])) };
+    const rolls = forward(state, cleanVaporeon, truthMew, 'Waterfall', [state.p1, state.p2]);
+
+    return summarize(name, state, [hit(name, 0, 'Vaporeon', 'Mew', 'Waterfall', rolls[3]), hit(name, 1, 'Vaporeon', 'Mew', 'Waterfall', rolls[12])], truthMew, 'def');
+  };
+
+  results.push(vaporeonHits('calcdex-burn-on-our-attacker', { dirtyStatus: 'brn' }));
+  results.push(vaporeonHits('calcdex-move-power-edit', { moveOverrides: { Waterfall: { basePower: 150 } } }));
+
+  // Power Trick is up on Mew NOW, but its Body Slams landed before it: they read its real Atk
+  const truthMew = { ...createState('t').p2.pokemon[0], ability: '', item: '', nature: 'Adamant', ivs: fullIvs, evs: stats(0, 252, 0, 0, 0, 0) };
+  const ptState = leakState('power-trick-now', {}, { volatiles: { powertrick: ['powertrick'] } });
+  const vaporeon = ptState.p1.pokemon[0];
+  const rolls = forward(ptState, truthMew, vaporeon, 'Body Slam', [ptState.p2, ptState.p1]);
+  results.push(summarize('power-trick-only-now', ptState, [
+    hit('pt', 0, 'Mew', 'Vaporeon', 'Body Slam', rolls[3]),
+    hit('pt', 1, 'Mew', 'Vaporeon', 'Body Slam', rolls[12]),
+  ], truthMew, 'atk'));
+
+  FAILED = results.some((result) => !result.ok);
 } else if (MODE === 'unaware') {
   // Mew's (never logged) Unaware ignores our Vaporeon's stat stages: hits at +2 land at +0 damage.
   // Against +2 alone Unaware is indistinguishable from doubled Def (Fur Coat class), so one hit is at

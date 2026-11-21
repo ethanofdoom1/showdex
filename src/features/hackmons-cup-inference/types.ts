@@ -206,6 +206,17 @@ export interface HackmonsInferencePokemonSnapshot {
   slowStart?: boolean;
 
   /**
+   * Whether Power Trick had swapped this Pokemon's Attack & Defense at the time (the live volatile is
+   * whatever it is NOW).
+   */
+  powerTrick?: boolean;
+
+  /**
+   * Whether Flash Fire had been lit (a Fire move absorbed) at the time, powering up its Fire moves.
+   */
+  flashFire?: boolean;
+
+  /**
    * Whether Tera Shell forced this hit "not very effective" (logged just before it), so its
    * effectiveness line says nothing about the move's type.
    */
