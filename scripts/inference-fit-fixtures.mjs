@@ -762,6 +762,62 @@ if (MODE === 'forward') {
   results.push({ ...revealedResult, ok: revealedResult.ok && revealedResult.calcdex.ability === 'Pure Power' });
 
   FAILED = results.some((result) => !result.ok);
+} else if (MODE === 'knownparentalbond') {
+  // OUR Vaporeon has a known Parental Bond and hits the inferred Mew with single-hit Waterfall: the
+  // log shows 2 hits (100% + 25%). The calc only splits them that way at move.hits === 1, so the
+  // observed count must not be forced onto the move -- as 2 equal hits the prediction runs ~60% high
+  // and the real damage reads as a too-low outlier that proposes a defensive class for Mew
+  const truthMew = { nature: 'Serious', ivs: fullIvs, evs: zeroStats };
+  const pbState = (suffix) => {
+    const state = createState(suffix);
+
+    return {
+      ...state,
+      p1: { ...state.p1, pokemon: state.p1.pokemon.map((mon) => (mon.speciesForme === 'Vaporeon' ? { ...mon, ability: 'Parental Bond' } : mon)) },
+      p2: { ...state.p2, pokemon: state.p2.pokemon.map((mon) => ({ ...mon, ability: '', dirtyAbility: null, item: '', dirtyItem: null })) },
+    };
+  };
+  // forward oracle, independent of the search: the parent and child hits for the truth Mew
+  const oracleState = pbState('oracle');
+  const vaporeon = oracleState.p1.pokemon.find((p) => p.speciesForme === 'Vaporeon');
+  const mew = { ...oracleState.p2.pokemon[0], ...truthMew };
+  const oracleField = createSmogonField(oracleState.format, oracleState.gameType, oracleState.field, oracleState.p1, oracleState.p2, [oracleState.p1, oracleState.p2]);
+  const oracleAttacker = createSmogonPokemon(oracleState.format, oracleState.gameType, vaporeon, 'Waterfall', mew);
+  const oracleDefender = createSmogonPokemon(oracleState.format, oracleState.gameType, mew, null, vaporeon);
+  const [oracleMove] = createSmogonMove(oracleState.format, vaporeon, 'Waterfall', mew, oracleField) || [];
+  const [parent, child] = calculate(Dex.forGen(9), oracleAttacker, oracleDefender, oracleMove, oracleField, { hitBasePowers: null, excludeHazardsDamage: true, excludeEotDamage: true }).damage;
+  const pbHit = (id, turn, roll) => {
+    const hitDamages = [parent[roll], child[roll]];
+    const damage = hitDamages[0] + hitDamages[1];
+
+    return {
+      eventType: 'damage', id, turn,
+      attackerKey: 'p1', defenderKey: 'p2',
+      attackerId: 'p1a: Vaporeon', defenderId: 'p2a: Mew',
+      attackerName: 'p1: Vaporeon', defenderName: 'p2: Mew',
+      moveName: 'Waterfall', damage, hits: 2, hitDamages,
+      attackerStartHp: SPECIES.Vaporeon.maxhp, attackerMaxHp: SPECIES.Vaporeon.maxhp,
+      startHp: SPECIES.Mew.maxhp, endHp: SPECIES.Mew.maxhp - damage, maxHp: SPECIES.Mew.maxhp,
+      crit: false, effectiveness: 'neutral', rawLine: '|-damage|',
+    };
+  };
+  const events = [pbHit('pb1', 1, 4), pbHit('pb2', 2, 11)];
+  const state = pbState('known-pb');
+  const estimate = (Object.values(inferHackmonsSpread(state, events, 0))[0] || {}).estimate || {};
+  const matches = estimate.matches || [];
+  const modifiers = (estimate.inferredModifiers || []).map((m) => m.modifier?.id + (m.adopted ? ' (adopted)' : ''));
+
+  results.push({
+    name: 'known-attacker-parental-bond',
+    oracle: { parent: [parent[0], parent[15]], child: [child[0], child[15]] },
+    events: matches.map((m) => ({ observed: m.observedDamage, range: m.rollRange, outlier: m.outlier || null })),
+    modifiers,
+    ok: matches.length === events.length
+      && matches.every((m) => !m.outlier && m.rollRange?.[0] <= m.observedDamage && m.observedDamage <= m.rollRange?.[1])
+      && modifiers.length === 0,
+  });
+
+  FAILED = results.some((result) => !result.ok);
 } else if (MODE === 'speedevidence') {
   // turn order is Speed evidence only once priority is known and the known mon's own Speed is
   // modelled. Deoxys-Attack/Vaporeon are p1 = authPlayerKey (known side); Mew's ability is unknown.

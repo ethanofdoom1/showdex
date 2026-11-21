@@ -1627,12 +1627,12 @@ const evaluateCandidateEvent = (
           return null;
         }
 
-        // Parental Bond hypothesis: @smogon/calc's own Parental Bond mechanic (a real `move.hits === 1`
-        // check in its patched mechanics) computes the correct 100%+25% split distribution ONLY when
-        // `move.hits` is left at the move's natural (un-doubled) value -- forcing it to the REAL
-        // observed hit count (2, from the `-hitcount` line this ability itself causes) would disable
-        // that check and fall back to a naive "2 equal-power hits" calc instead
-        if (modifierOverride?.ability !== ('Parental Bond' as AbilityName)) {
+        // Parental Bond (a hypothesis for the candidate, or the known ability of the other side's mon):
+        // @smogon/calc computes the 100%+25% split ONLY at its own `move.hits === 1` check -- forcing
+        // the REAL observed hit count (2, from the `-hitcount` line this ability itself causes) would
+        // disable that and calc 2 full-power hits, ~60% high, which reads as a too-low outlier and
+        // proposes a defensive class for the inferred defender
+        if (!(attacker.hasAbility('Parental Bond' as AbilityName) && moveResult[0].hits === 1)) {
           moveResult[0].hits = resolveEventHitCount(event);
         }
 
