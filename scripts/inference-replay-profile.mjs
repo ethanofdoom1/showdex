@@ -273,6 +273,11 @@ const applyLive = (line) => {
     setHp(pokemon, parts[4]);
   } else if (['-damage', '-heal', '-sethp'].includes(type)) {
     setHp(pokemon, parts[3]);
+
+    // the client reads a [from] item tag as that mon's item (Life Orb recoil, Leftovers, Black Sludge)
+    if (pokemon && /^\[from\] item: /.test(parts[4] || '')) {
+      pokemon.item = parts[4].replace(/^\[from\] item: /, '');
+    }
   } else if (type === '-status' && pokemon) {
     pokemon.status = parts[3];
   } else if (type === '-curestatus' && pokemon) {
@@ -293,9 +298,7 @@ const applyLive = (line) => {
     [...state.p1.pokemon, ...state.p2.pokemon].forEach((p) => { p.boosts = { ...zero }; });
   } else if (type === '-item' && pokemon) {
     pokemon.item = parts[3];
-  } else if (['-damage', '-heal'].includes(type) && pokemon && /^\[from\] item: /.test(parts[4] || '')) {
-    // the client reads a [from] item tag as that mon's item (Life Orb recoil, Leftovers, Black Sludge)
-    pokemon.item = parts[4].replace(/^\[from\] item: /, '');
+
   } else if (type === '-enditem' && pokemon) {
     pokemon.prevItem = parts[3];
     pokemon.item = '';
