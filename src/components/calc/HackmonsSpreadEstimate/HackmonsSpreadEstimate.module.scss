@@ -101,6 +101,15 @@
   }
 }
 
+// outliers no suggestion explains: what the hit needed, and what would supply it
+.unexplained {
+  @include flex.column;
+  gap: 2px;
+  @include spacing.margin($top: 6px);
+  color: colors.$red;
+  overflow-wrap: anywhere;
+}
+
 .meta {
   @include spacing.margin($top: 6px);
   opacity: 0.72;

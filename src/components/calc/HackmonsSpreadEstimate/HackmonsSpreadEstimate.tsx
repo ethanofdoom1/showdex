@@ -208,6 +208,7 @@ export const HackmonsSpreadEstimate = ({
   const speedNotes = [...new Set((inference.speedNotes || []).filter(Boolean))];
   const modeledEvents = inference.events.length;
   const outlierEvents = (estimate.matches || []).filter((match) => !!match.outlier).length;
+  const unexplainedOutliers = estimate.unexplainedOutliers || [];
   const estimateEvents = serializeMatches(estimate.matches);
   const selectedEvents = serializeMatches(selectedMatches);
   const modifierEvents = serializeModifiers(inferredModifiers);
@@ -255,6 +256,7 @@ export const HackmonsSpreadEstimate = ({
       data-hackmons-estimate-selection={JSON.stringify(estimate.selection)}
       data-hackmons-speed-notes={JSON.stringify(speedNotes)}
       data-hackmons-modifiers={modifierEvents}
+      data-hackmons-unexplained={JSON.stringify(unexplainedOutliers)}
       data-hackmons-ignored-count={inference.ignoredEventCount || 0}
     >
       <div className={styles.header}>
@@ -309,6 +311,24 @@ export const HackmonsSpreadEstimate = ({
               {` (${modifier.modifier.representative})`}
             </span>
           ))}
+        </div>
+      )}
+
+      {!!unexplainedOutliers.length && (
+        <div className={styles.unexplained}>
+          {unexplainedOutliers.map((unexplained) => {
+            const [low, high] = unexplained.neededMultiplier;
+            const needed = high === null ? `×${low}+` : low === high ? `×${low}` : `×${low}–${high}`;
+
+            return (
+              <span key={unexplained.eventId} data-hackmons-unexplained-event={unexplained.eventId}>
+                {`Unexplained: ${unexplained.moveName} (turn ${unexplained.turn}) ${unexplained.relation === 'attacker' ? 'dealt' : 'took'} ${needed}`}
+                {unexplained.suspects.length
+                  ? ` — maybe ${unexplained.suspects.join(', ')}`
+                  : ' — no known item or ability fits'}
+              </span>
+            );
+          })}
         </div>
       )}
 

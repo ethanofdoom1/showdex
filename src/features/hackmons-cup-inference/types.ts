@@ -85,6 +85,24 @@ export interface HackmonsModifierSelection {
   dirtyItem: ItemName | null;
 }
 
+export interface HackmonsUnexplainedOutlier {
+  eventId: string;
+  turn: number;
+  moveName: string;
+  outlier: HackmonsDamageOutlier;
+  /** Whether the inferred mon dealt the hit (`'attacker'`) or took it (`'defender'`). */
+  relation: 'attacker' | 'defender';
+  observedDamage: number;
+  rollRange: [number, number];
+  /**
+   * The damage multiplier the hit needed on top of what ANY spread reaches: [observed / highest roll,
+   * observed / lowest roll], the upper end null for a KO (its observed damage is only a lower bound).
+   */
+  neededMultiplier: [number, number | null];
+  /** Known items/abilities whose effect on this hit falls in that window (empty when none does). */
+  suspects: string[];
+}
+
 export interface HackmonsInferredModifier {
   modifier: HackmonsModifierClass;
   adopted: boolean;
@@ -471,6 +489,15 @@ export interface HackmonsSpreadEstimate {
   selection: HackmonsModifierSelection;
   matches?: HackmonsDamageMatch[];
   inferredModifiers?: HackmonsInferredModifier[];
+
+  /**
+   * Every outlier in `matches` that no inferred modifier (adopted or possible) explains, with the
+   * multiplier it needed and the known items/abilities that would supply one in that window -- an
+   * outlier is never shown with nothing to say about it.
+   *
+   * @since 1.4.1
+   */
+  unexplainedOutliers?: HackmonsUnexplainedOutlier[];
 }
 
 export interface HackmonsInferenceState {

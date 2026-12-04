@@ -853,6 +853,84 @@ if (MODE === 'forward') {
   });
 
   FAILED = results.some((result) => !result.ok);
+} else if (MODE === 'coverage') {
+  // an outlier is never left with nothing explaining it: a class supports it, or the fallback names
+  // what it needed. Each case is one the old code showed bare. Observations: forward calcs of the truth
+  const forward = (state, attackerMon, defenderMon, moveName, sides, crit = false) => {
+    const field = createSmogonField(state.format, state.gameType, state.field, sides[0], sides[1], [state.p1, state.p2]);
+    const attacker = createSmogonPokemon(state.format, state.gameType, attackerMon, moveName, defenderMon);
+    const defender = createSmogonPokemon(state.format, state.gameType, defenderMon, null, attackerMon);
+    const withCrit = crit ? { ...attackerMon, moveOverrides: { [moveName]: { alwaysCriticalHits: true } } } : attackerMon;
+    const [move] = createSmogonMove(state.format, withCrit, moveName, defenderMon, field) || [];
+
+    return calculate(Dex.forGen(9), attacker, defender, move, field, { hitBasePowers: null, excludeHazardsDamage: true, excludeEotDamage: true })
+      .damage.filter((v) => typeof v === 'number');
+  };
+  const mewHit = (id, turn, moveName, damage, extra = {}) => ({
+    ...damageEvent({ id, turn, moveName, damage, target: 'Vaporeon' }),
+    attackerSnapshot: {}, defenderSnapshot: {}, ...extra,
+  });
+  const summarize = (name, state, events) => {
+    const estimate = (Object.values(inferHackmonsSpread(state, events, 0))[0] || {}).estimate || {};
+    const covered = new Set((estimate.inferredModifiers || []).flatMap((m) => m.supportingEventIds));
+    const unexplained = estimate.unexplainedOutliers || [];
+
+    return {
+      name,
+      outliers: (estimate.matches || []).filter((m) => m.outlier).map((m) => [m.moveName, m.outlier, m.observedDamage, m.rollRange]),
+      modifiers: (estimate.inferredModifiers || []).map((m) => m.modifier.id + (m.adopted ? '*' : '') + ':' + m.supportingEventIds.length),
+      unexplained: unexplained.map((u) => [u.moveName, u.neededMultiplier, u.suspects]),
+      bare: (estimate.matches || []).filter((m) => m.outlier && !covered.has(m.eventId) && !unexplained.some((u) => u.eventId === m.eventId)).length,
+    };
+  };
+  const unknownMew = (suffix) => {
+    const state = createState(suffix);
+    state.p2.pokemon = state.p2.pokemon.map((mon) => ({ ...mon, ability: '', dirtyAbility: null, item: '', dirtyItem: null }));
+
+    return state;
+  };
+
+  // Silk Scarf: Body Slam boosted, Earthquake not -- the type-scoped class must still be adopted (a
+  // regression check: this fit leaves the Slams too high, which the old trigger read too; the mirror,
+  // the Slams fitting and the Earthquake too LOW, is checked on the replay's Kangaskhan)
+  {
+    const state = unknownMew('silkscarf');
+    const truth = { ...state.p2.pokemon[0], item: 'Silk Scarf', nature: 'Adamant', ivs: fullIvs, evs: stats(0, 252, 0, 0, 0, 0) };
+    const vap = state.p1.pokemon[0];
+    const slam = forward(state, truth, vap, 'Body Slam', [state.p2, state.p1]);
+    const quake = forward(state, truth, vap, 'Earthquake', [state.p2, state.p1]);
+    const result = summarize('silk-scarf-type-scoped', state, [
+      ...[2, 6, 10, 14].map((roll, i) => mewHit('s' + i, i + 1, 'Body Slam', slam[roll])),
+      mewHit('s9', 9, 'Earthquake', quake[1]),
+    ]);
+    results.push({ ...result, ok: !result.bare && result.modifiers.some((m) => m.startsWith('item-type-normal')) });
+  }
+
+  // a single critting Huge Power hit: crits were skipped by the trigger outright
+  {
+    const state = unknownMew('crit');
+    const truth = { ...state.p2.pokemon[0], ability: 'Huge Power', nature: 'Adamant', ivs: fullIvs, evs: stats(0, 252, 0, 0, 0, 0) };
+    const rolls = forward(state, truth, state.p1.pokemon[0], 'Body Slam', [state.p2, state.p1], true);
+    const result = summarize('crit-outlier', state, [mewHit('c1', 1, 'Body Slam', rolls[8], { crit: true, critHits: [true] })]);
+    results.push({ ...result, ok: !result.bare && result.modifiers.some((m) => m.startsWith('ability-atk-2')) });
+  }
+
+  // Body Press off a Fur Coat Mew: the calc doesn't run Fur Coat for an attacker's Def (the sim does),
+  // so no class can fit -- the fallback must still name it. Truth: Def doubled, as +2 stages
+  {
+    const state = unknownMew('bodypress');
+    const truth = { ...state.p2.pokemon[0], nature: 'Bold', ivs: fullIvs, evs: stats(0, 0, 252, 0, 0, 0), boosts: { ...zeroStats, def: 2 } };
+    const rolls = forward(state, truth, state.p1.pokemon[0], 'Body Press', [state.p2, state.p1]);
+    const result = summarize('body-press-fur-coat', state, [
+      mewHit('b1', 1, 'Body Press', rolls[5]), mewHit('b2', 2, 'Body Press', rolls[12]),
+    ]);
+    results.push({
+      ...result,
+      ok: !result.bare && (result.modifiers.length > 0 || result.unexplained.some(([, , suspects]) => suspects.includes('Fur Coat (Body Press)'))),
+    });
+  }
+
+  FAILED = results.some((result) => !result.ok);
 } else if (MODE === 'liveleaks') {
   // state that is true NOW (or only in the Calcdex) must not rewrite past hits: a burn the user set by
   // hand on our Vaporeon, a move power they edited, and Power Trick that Mew only used after its hits.

@@ -43,6 +43,7 @@ import { NoAbility, isInferenceFormat } from './isInferenceFormat';
 import {
   type HackmonsDamageMatch,
   type HackmonsDamageOutlier,
+  type HackmonsUnexplainedOutlier,
   type HackmonsExtremalFeasibility,
   type HackmonsInferredModifier,
   type HackmonsInferenceFieldSnapshot,
@@ -2822,7 +2823,7 @@ const evaluateExtremalFeasibility = (
 ): HackmonsExtremalFeasibility => {
   const stats = context.relevantStats.filter((stat) => stat !== 'hp') as Showdown.StatNameNoHp[];
 
-  if (!stats.length || event.crit || event.eventType === 'speed') {
+  if (!stats.length || event.eventType === 'speed') {
     return {};
   }
 
@@ -3059,6 +3060,7 @@ const ModifierProposalRules: ModifierProposalRule[] = [
   {
     id: 'ability-atk-0.5', relation: 'attacker', outlierDirection: 'too-low', offensiveStats: ['atk'],
   },
+
   {
     id: 'ability-def-2', relation: 'defender', outlierDirection: 'too-low', defensiveStats: ['def'],
   },
@@ -3158,7 +3160,7 @@ const collectModifierTriggers = (
   contexts: Map<string, DamageEventContext>,
   rollCache?: RollCache,
 ): ModifierTrigger[] => events
-  .filter((event) => event.eventType !== 'speed' && !event.crit)
+  .filter((event) => event.eventType !== 'speed')
   .map((event) => {
     const match = matches.find((candidateMatch) => candidateMatch?.eventId === event.id);
     const outlier = outlierDirection(match);
@@ -3168,14 +3170,10 @@ const collectModifierTriggers = (
       return null;
     }
 
+    // every published outlier gets its classes searched -- one some extreme spread could reach but the
+    // joint fit couldn't used to get none, and a crit was skipped outright (crits are modelled), so the
+    // hit stood unexplained. Screening (support, collateral) still decides which classes survive
     const feasibility = evaluateExtremalFeasibility(state, event, candidatePokemon, context, rollCache);
-
-    if (
-      (outlier === 'too-high' && !feasibility.highInfeasible)
-        || (outlier === 'too-low' && !feasibility.lowInfeasible)
-    ) {
-      return null;
-    }
 
     return {
       event,
@@ -3188,6 +3186,9 @@ const collectModifierTriggers = (
 
 interface JointConflictTrigger {
   offensiveStat: 'atk' | 'spa';
+  // too-high: the outliers are the boosted moves; too-low: the in-range ones are, and the fit inflated
+  // the stat to cover their boost (a Silk Scarf Double-Edge fits, its Earthquake reads too low)
+  direction: HackmonsDamageOutlier;
   outlierEvents: { event: HackmonsInferenceEvent; context: DamageEventContext; }[];
   inRangeEvents: { event: HackmonsInferenceEvent; context: DamageEventContext; }[];
 }
@@ -3204,7 +3205,7 @@ const collectJointConflictTriggers = (
   const byStat = new Map<'atk' | 'spa', { event: HackmonsInferenceEvent; context: DamageEventContext; match: HackmonsDamageMatch; }[]>();
 
   events
-    .filter((event) => event.eventType !== 'speed' && !event.crit)
+    .filter((event) => event.eventType !== 'speed')
     .forEach((event) => {
       const context = contexts.get(event.id);
       const match = matches.find((candidateMatch) => candidateMatch?.eventId === event.id);
@@ -3227,16 +3228,24 @@ const collectJointConflictTriggers = (
   const triggers: JointConflictTrigger[] = [];
 
   byStat.forEach((list, offensiveStat) => {
-    const outlierEvents = list
-      .filter(({ match }) => outlierDirection(match) === 'too-high')
-      .map(({ event, context }) => ({ event, context }));
     const inRangeEvents = list
       .filter(({ match }) => isInRangeMatch(match))
       .map(({ event, context }) => ({ event, context }));
 
-    if (outlierEvents.length && inRangeEvents.length) {
-      triggers.push({ offensiveStat, outlierEvents, inRangeEvents });
-    }
+    (['too-high', 'too-low'] as HackmonsDamageOutlier[]).forEach((direction) => {
+      const outlierEvents = list
+        .filter(({ match }) => outlierDirection(match) === direction)
+        .map(({ event, context }) => ({ event, context }));
+
+      if (outlierEvents.length && inRangeEvents.length) {
+        triggers.push({
+          offensiveStat,
+          direction,
+          outlierEvents,
+          inRangeEvents,
+        });
+      }
+    });
   });
 
   return triggers;
@@ -3253,28 +3262,31 @@ const jointConflictModifierClasses = (
   pinnedSlots: Set<'item' | 'ability'>,
 ): HackmonsModifierClass[] => {
   const classes: HackmonsModifierClass[] = [];
-  const outlierMoveTypes = new Set(trigger.outlierEvents.map(({ event }) => getMoveData(state, event)?.type).filter(Boolean));
-  const inRangeMoveTypes = new Set(trigger.inRangeEvents.map(({ event }) => getMoveData(state, event)?.type).filter(Boolean));
+  const [boosted, unboosted] = trigger.direction === 'too-high'
+    ? [trigger.outlierEvents, trigger.inRangeEvents]
+    : [trigger.inRangeEvents, trigger.outlierEvents];
+  const unboostedTypes = new Set(unboosted.map(({ event }) => getMoveData(state, event)?.type).filter(Boolean));
+  // each type the boosted moves have and the unboosted ones don't is a candidate scope; the collateral
+  // check downstream rejects any that would knock a fitting hit out of range
+  const boostedTypes = new Set(boosted
+    .map(({ event }) => getMoveData(state, event)?.type)
+    .filter((type) => !!type && !unboostedTypes.has(type)));
 
-  if (outlierMoveTypes.size === 1) {
-    const [type] = [...outlierMoveTypes];
-
-    if (!inRangeMoveTypes.has(type)) {
-      if (!pinnedSlots.has('item') && TypeBoostItemByType[type]) {
-        classes.push(itemTypeBoostClass(type));
-      }
-
-      if (!pinnedSlots.has('ability') && TypeBoostAbilityByType[type]) {
-        classes.push(abilityTypeBoostClass(type));
-      }
+  boostedTypes.forEach((type) => {
+    if (!pinnedSlots.has('item') && TypeBoostItemByType[type]) {
+      classes.push(itemTypeBoostClass(type));
     }
-  }
+
+    if (!pinnedSlots.has('ability') && TypeBoostAbilityByType[type]) {
+      classes.push(abilityTypeBoostClass(type));
+    }
+  });
 
   if (!pinnedSlots.has('ability')) {
-    const outlierAllStab = trigger.outlierEvents.every(({ event }) => isEventStabMove(state, event, candidatePokemon));
-    const inRangeNoneStab = trigger.inRangeEvents.every(({ event }) => !isEventStabMove(state, event, candidatePokemon));
+    const boostedAllStab = boosted.every(({ event }) => isEventStabMove(state, event, candidatePokemon));
+    const unboostedNoneStab = unboosted.every(({ event }) => !isEventStabMove(state, event, candidatePokemon));
 
-    if (outlierAllStab && inRangeNoneStab) {
+    if (boostedAllStab && unboostedNoneStab) {
       classes.push(AdaptabilityModifier);
     }
   }
@@ -3506,6 +3518,148 @@ const evaluatePublishedMatches = (
   });
 };
 
+// the fallback that keeps every outlier explained: what a hit that no class survives for NEEDED, and
+// which known items/abilities would supply that on THIS hit (its type, category, flags, power,
+// effectiveness, crit, HP, stages). A window, not a point -- [observed / max roll, observed / min roll]
+interface OutlierSuspect {
+  name: string;
+  relation: 'attacker' | 'defender';
+  // the damage multiplier it applies to this hit, or null when it doesn't touch it
+  factor: (hit: OutlierSuspectHit) => number | null;
+}
+
+interface OutlierSuspectHit {
+  event: HackmonsInferenceEvent;
+  context: DamageEventContext;
+  move: {
+    type?: Showdown.TypeName;
+    category?: Showdown.MoveCategory;
+    basePower?: number;
+    flags?: Record<string, unknown>;
+    secondaries?: readonly unknown[];
+    recoil?: number[];
+    hasCrashDamage?: boolean;
+  };
+}
+
+const stageMultiplier = (stage = 0): number => (stage >= 0 ? (2 + stage) / 2 : 2 / (2 - stage));
+const physicalHit = ({ move }: OutlierSuspectHit) => move.category === 'Physical';
+const specialHit = ({ move }: OutlierSuspectHit) => move.category === 'Special';
+const flagged = (flag: string) => ({ move }: OutlierSuspectHit) => !!move.flags?.[flag];
+const when = (test: (hit: OutlierSuspectHit) => boolean, factor: number) => (hit: OutlierSuspectHit) => (test(hit) ? factor : null);
+
+const OutlierSuspects: OutlierSuspect[] = [
+  // the inferred mon dealt the hit
+  { name: 'Huge Power / Pure Power', relation: 'attacker', factor: when((hit) => physicalHit(hit) && hit.context.influence.offensiveStat === 'atk', 2) },
+  { name: 'Choice Band / Gorilla Tactics / Hustle', relation: 'attacker', factor: when((hit) => physicalHit(hit) && hit.context.influence.offensiveStat === 'atk', 1.5) },
+  { name: 'Choice Specs', relation: 'attacker', factor: when(specialHit, 1.5) },
+  { name: 'Life Orb', relation: 'attacker', factor: () => 1.3 },
+  { name: 'Muscle Band', relation: 'attacker', factor: when(physicalHit, 1.1) },
+  { name: 'Wise Glasses', relation: 'attacker', factor: when(specialHit, 1.1) },
+  { name: 'Expert Belt', relation: 'attacker', factor: when(({ event }) => event.effectiveness === 'super', 1.2) },
+  { name: 'Tinted Lens', relation: 'attacker', factor: when(({ event }) => event.effectiveness === 'resisted', 2) },
+  { name: 'Sniper', relation: 'attacker', factor: when(({ event }) => !!event.crit, 1.5) },
+  { name: 'Technician', relation: 'attacker', factor: when(({ move }) => !!move.basePower && move.basePower <= 60, 1.5) },
+  { name: 'Sheer Force', relation: 'attacker', factor: when(({ move }) => !!move.secondaries?.length, 1.3) },
+  { name: 'Tough Claws', relation: 'attacker', factor: when(flagged('contact'), 1.3) },
+  { name: 'Iron Fist', relation: 'attacker', factor: when(flagged('punch'), 1.2) },
+  { name: 'Punching Glove', relation: 'attacker', factor: when(flagged('punch'), 1.1) },
+  { name: 'Strong Jaw', relation: 'attacker', factor: when(flagged('bite'), 1.5) },
+  { name: 'Mega Launcher', relation: 'attacker', factor: when(flagged('pulse'), 1.5) },
+  { name: 'Sharpness', relation: 'attacker', factor: when(flagged('slicing'), 1.5) },
+  { name: 'Punk Rock', relation: 'attacker', factor: when(flagged('sound'), 1.3) },
+  { name: 'Reckless', relation: 'attacker', factor: when(({ move }) => !!move.recoil || !!move.hasCrashDamage, 1.2) },
+  { name: 'Guts', relation: 'attacker', factor: when((hit) => physicalHit(hit) && !!hit.event.attackerStatus, 1.5) },
+  { name: 'Parental Bond', relation: 'attacker', factor: when(({ event }) => (event.hits || 1) === 1, 1.25) },
+  { name: 'Analytic', relation: 'attacker', factor: () => 1.3 },
+  { name: 'Supreme Overlord', relation: 'attacker', factor: when(({ event }) => (event.attackerFaintCount || 0) > 0, 1 + (0.1 * 5)) },
+  { name: 'Fur Coat (Body Press)', relation: 'attacker', factor: when(({ context }) => context.influence.offensiveStat === 'def', 2) },
+  { name: 'Eviolite (Body Press)', relation: 'attacker', factor: when(({ context }) => context.influence.offensiveStat === 'def', 1.5) },
+  { name: 'a type-boosting item (Silk Scarf, Charcoal, ...)', relation: 'attacker', factor: when(({ move }) => !!move.type, 1.2) },
+  { name: 'Adaptability', relation: 'attacker', factor: () => 2 / 1.5 },
+  { name: 'Water Bubble', relation: 'attacker', factor: when(({ move }) => move.type === 'Water', 2) },
+  { name: 'Slow Start / Defeatist', relation: 'attacker', factor: when(physicalHit, 0.5) },
+  { name: 'Defeatist', relation: 'attacker', factor: when(specialHit, 0.5) },
+  {
+    name: 'Unaware (ignores the target\'s stages)',
+    relation: 'attacker',
+    factor: ({ event, context }) => {
+      const stage = event.defenderBoosts?.[context.influence.defensiveStat as Showdown.StatNameNoHp] || 0;
+
+      return stage ? stageMultiplier(stage) : null;
+    },
+  },
+
+  // the inferred mon took the hit
+  { name: 'Fur Coat', relation: 'defender', factor: when(physicalHit, 0.5) },
+  { name: 'Ice Scales', relation: 'defender', factor: when(specialHit, 0.5) },
+  { name: 'Multiscale / Shadow Shield', relation: 'defender', factor: when(({ event }) => event.startHp === event.maxHp, 0.5) },
+  { name: 'Filter / Solid Rock / Prism Armor', relation: 'defender', factor: when(({ event }) => event.effectiveness === 'super', 0.75) },
+  { name: 'Thick Fat', relation: 'defender', factor: when(({ move }) => ['Fire', 'Ice'].includes(move.type), 0.5) },
+  { name: 'Heatproof / Water Bubble', relation: 'defender', factor: when(({ move }) => move.type === 'Fire', 0.5) },
+  { name: 'Purifying Salt', relation: 'defender', factor: when(({ move }) => move.type === 'Ghost', 0.5) },
+  { name: 'Fluffy', relation: 'defender', factor: (hit) => (hit.move.type === 'Fire' ? 2 : flagged('contact')(hit) ? 0.5 : null) },
+  { name: 'Punk Rock', relation: 'defender', factor: when(flagged('sound'), 0.5) },
+  { name: 'Assault Vest', relation: 'defender', factor: when(specialHit, 2 / 3) },
+  { name: 'Eviolite', relation: 'defender', factor: () => 2 / 3 },
+  { name: 'Marvel Scale', relation: 'defender', factor: when((hit) => physicalHit(hit) && !!hit.event.defenderStatus, 2 / 3) },
+  { name: 'Dry Skin', relation: 'defender', factor: when(({ move }) => move.type === 'Fire', 1.25) },
+  {
+    name: 'Unaware (ignores the attacker\'s stages)',
+    relation: 'defender',
+    factor: ({ event, context }) => {
+      const stage = event.attackerBoosts?.[context.influence.offensiveStat as Showdown.StatNameNoHp] || 0;
+
+      return stage ? 1 / stageMultiplier(stage) : null;
+    },
+  },
+];
+
+const describeUnexplainedOutlier = (
+  state: CalcdexBattleState,
+  event: HackmonsInferenceEvent,
+  match: HackmonsDamageMatch,
+  context: DamageEventContext,
+  feasibility: HackmonsExtremalFeasibility,
+): HackmonsUnexplainedOutlier => {
+  // what ANY spread can reach (the extremes and the published one), not just the published spread's
+  // rolls: a multiplier explains the hit if it does so with some spread
+  const ranges = [match.rollRange, feasibility?.high?.rollRange, feasibility?.low?.rollRange].filter(Boolean);
+  const minRoll = Math.min(...ranges.map(([low]) => low));
+  const maxRoll = Math.max(...ranges.map(([, high]) => high));
+  const observed = match.observedDamage || 0;
+  const round = (value: number) => Math.round(value * 100) / 100;
+  // a KO'd defender's observed damage is only a lower bound, so it needs at least this much, no upper end
+  const neededMultiplier: [number, number | null] = [
+    round(observed / Math.max(1, maxRoll)),
+    match.censored ? null : round(observed / Math.max(1, minRoll)),
+  ];
+  const move = (getGenDexForFormat(state.format)?.moves.get(formatId(context?.moveName || event.moveName) as never) || {}) as OutlierSuspectHit['move'];
+  const hit: OutlierSuspectHit = { event, context, move };
+  // a little slack for rounding (percent HP, a multiplier chained into the roll)
+  const fits = (factor: number) => factor >= neededMultiplier[0] * 0.97
+    && (neededMultiplier[1] === null || factor <= neededMultiplier[1] * 1.03);
+
+  return {
+    eventId: match.eventId,
+    turn: match.turn,
+    moveName: match.moveName,
+    outlier: match.outlier,
+    relation: context?.relation === 'defender' ? 'defender' : 'attacker',
+    observedDamage: observed,
+    rollRange: match.rollRange,
+    neededMultiplier,
+    suspects: context?.relation ? OutlierSuspects
+      .filter((suspect) => suspect.relation === context.relation)
+      .filter((suspect) => {
+        const factor = suspect.factor(hit);
+
+        return typeof factor === 'number' && fits(factor);
+      })
+      .map((suspect) => suspect.name) : [],
+  };
+};
+
 const searchModifierHypotheses = (
   state: CalcdexBattleState,
   events: HackmonsInferenceEvent[],
@@ -3579,7 +3733,7 @@ const searchModifierHypotheses = (
     ...jointConflictTriggers.flatMap((trigger) => trigger.outlierEvents.map(({ event, context }) => ({
       event,
       context,
-      outlier: 'too-high' as HackmonsDamageOutlier,
+      outlier: trigger.direction,
       feasibility: {} as HackmonsExtremalFeasibility,
     }))),
     ...parentalBondTriggers.map(({ event, context }) => ({
@@ -4674,6 +4828,21 @@ export const inferHackmonsSpread = (
             : match
         ))
         : phaseOneMatches;
+    const coveredEventIds = new Set(inferredModifiers.flatMap((modifier) => modifier.supportingEventIds));
+    const unexplainedOutliers = matches
+      .filter((match) => !!match?.outlier && !coveredEventIds.has(match.eventId))
+      .map((match) => {
+        const event = candidateEvents.find((candidateEvent) => candidateEvent.id === match.eventId);
+        const context = damageContexts.get(match.eventId);
+
+        return describeUnexplainedOutlier(
+          state,
+          event,
+          match,
+          context,
+          context ? evaluateExtremalFeasibility(state, event, candidateMatch, context, rollCache) : {},
+        );
+      });
     const scoredMatches = matches.filter((match) => !match?.error);
     const inRangeMatches = matches.filter(isInRangeMatch);
     const outlierMatches = matches.filter((match) => !!match?.outlier);
@@ -4750,6 +4919,7 @@ export const inferHackmonsSpread = (
         selection,
         matches,
         inferredModifiers,
+        unexplainedOutliers,
       } : null,
     };
 
