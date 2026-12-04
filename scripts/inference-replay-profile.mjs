@@ -391,6 +391,8 @@ const accuracy = Object.entries(lastOutput).map(([calcdexId, inference]) => {
     adopted: (estimate.inferredModifiers || []).filter((m) => m.adopted).map((m) => m.modifier?.id),
     outliers: (estimate.matches || []).filter((m) => m.outlier).map((m) => m.moveName + ':' + m.outlier),
     uncovered: uncoveredOutliers(estimate),
+    suggestions: (estimate.inferredModifiers || []).map((m) => (m.adopted ? 'Likely ' : 'Possible ') + m.modifier.id + ' <- ' + m.supportingEventIds.length + ' hits'),
+    unexplained: (estimate.unexplainedOutliers || []).map((u) => u.moveName + ' x' + u.neededMultiplier.join('-') + ' -> ' + (u.suspects.join(' | ') || 'nothing known fits')),
     real: truth.ability + ' @ ' + truth.item,
   };
 }).filter(Boolean);
