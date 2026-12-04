@@ -2284,6 +2284,9 @@ try {
   // neutral-prior estimate should already be visible for. Team preview itself is too early: Calcdex's
   // per-Pokemon battle UI isn't mounted until the battle proper begins, so waiting is expected there
   await waitForMoveRequest(pages[0], battleIds[0]).catch(() => null);
+  // the switch-ins still play out after the move request arrives; the Calcdex syncs at the end
+  await waitForQueueEnd(pages[0], battleIds[0]);
+  await pages[0].waitForTimeout(1000);
   const initialSnapshot = await snapshotBattle(pages[0], battleIds[0]);
 
   console.log('Initial snapshot (before any planned turn):');
