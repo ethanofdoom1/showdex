@@ -667,8 +667,7 @@ if (MODE === 'forward') {
   results.push({ ...control, ok: observed.every((d) => d > 0) && !control.modifiers.length && !control.outliers });
   results.push({ ...transformed, ok: !transformed.modifiers.length && !transformed.outliers });
 
-  // the parser drops every hit with a transformed side, so a modelled hit is of an untransformed mon --
-  // even when that mon has transformed SINCE. Vaporeon (Water: Spark super-effective) took these hits
+  // a hit taken by an untransformed mon is modelled as that mon -- even when it has transformed SINCE. Vaporeon (Water: Spark super-effective) took these hits
   // before transforming into Decidueye-Hisui; read with the live transform, Spark looked resisted and
   // the hits mis-sized
   const noTeraState = (suffix, transformed) => {
@@ -697,6 +696,105 @@ if (MODE === 'forward') {
   const since = { name: 'transformed-since-the-hits', observed: sinceObserved, ...inferSince('since', true, sinceObserved) };
 
   results.push({ ...since, ok: sinceObserved.every((d) => d > 0) && !since.modifiers.length && !since.outliers });
+
+  FAILED = results.some((result) => !result.ok);
+} else if (MODE === 'copier') {
+  // our Vaporeon transformed into the inferred Mew: Transform copies Mew's non-HP stats, species and
+  // ability, so a hit between the two reads Mew's spread on BOTH sides (its Atk over its own Def). Mew's
+  // Body Slams into Deoxys pin its Atk; only the copier hits can pin its Def. The oracle builds the
+  // transformed Vaporeon by hand: a Mew with the true spread and Vaporeon's own HP, level and item
+  const truthSpread = { nature: 'Impish', ivs: fullIvs, evs: stats(0, 252, 252, 0, 4, 0) };
+  const copierState = (suffix) => {
+    const state = createState(suffix);
+
+    state.p2.pokemon = state.p2.pokemon.map((mon) => ({ ...mon, ability: '', dirtyAbility: null, item: '', dirtyItem: null }));
+
+    return state;
+  };
+  const state = copierState('copier-oracle');
+  const truthMew = { ...state.p2.pokemon[0], ...truthSpread };
+  const truthStats = calcPokemonSpreadStats(state.format, truthMew);
+  const withStats = (mon) => ({ ...mon, spreadStats: calcPokemonSpreadStats(state.format, mon) });
+  const vaporeon = state.p1.pokemon[0];
+  const transformedVaporeon = {
+    ...truthMew,
+    calcdexId: vaporeon.calcdexId,
+    playerKey: 'p1',
+    level: vaporeon.level,
+    item: vaporeon.item,
+    hp: vaporeon.maxhp,
+    maxhp: vaporeon.maxhp,
+    spreadStats: { ...truthStats, hp: vaporeon.maxhp },
+  };
+  const deoxys = withStats(state.p1.pokemon[1]);
+  const oracleRolls = (attackerMon, defenderMon, attackerSide, defenderSide) => {
+    const field = createSmogonField(state.format, state.gameType, state.field, attackerSide, defenderSide, [state.p1, state.p2]);
+    const attacker = createSmogonPokemon(state.format, state.gameType, attackerMon, 'Body Slam', defenderMon);
+    const defender = createSmogonPokemon(state.format, state.gameType, defenderMon, null, attackerMon);
+    const [move] = createSmogonMove(state.format, attackerMon, 'Body Slam', defenderMon, field) || [];
+
+    return calculate(Dex.forGen(9), attacker, defender, move, field, { hitBasePowers: null, excludeHazardsDamage: true, excludeEotDamage: true })
+      .damage.filter((v) => typeof v === 'number');
+  };
+  const intoDeoxys = oracleRolls(withStats(truthMew), deoxys, state.p2, state.p1);
+  const copierIntoMew = oracleRolls(transformedVaporeon, withStats(truthMew), state.p1, state.p2);
+  const mewIntoCopier = oracleRolls(withStats(truthMew), transformedVaporeon, state.p2, state.p1);
+  const copied = { transformedInto: 'p2a: Mew' };
+  const copierHit = (id, turn, damage) => ({
+    eventType: 'damage', id, turn,
+    attackerKey: 'p1', defenderKey: 'p2',
+    attackerId: 'p1a: Vaporeon', defenderId: 'p2a: Mew',
+    attackerName: 'p1: Vaporeon', defenderName: 'p2: Mew',
+    moveName: 'Body Slam', damage,
+    attackerStartHp: SPECIES.Vaporeon.maxhp, attackerMaxHp: SPECIES.Vaporeon.maxhp,
+    startHp: SPECIES.Mew.maxhp, endHp: SPECIES.Mew.maxhp - damage, maxHp: SPECIES.Mew.maxhp,
+    crit: false, effectiveness: 'neutral', rawLine: '|-damage|',
+    attackerSnapshot: copied, defenderSnapshot: {},
+  });
+  const atkEvents = [
+    { ...damageEvent({ id: 'deoxys1', turn: 1, moveName: 'Body Slam', damage: intoDeoxys[2], target: 'Deoxys-Attack' }), attackerSnapshot: {}, defenderSnapshot: {} },
+    { ...damageEvent({ id: 'deoxys2', turn: 2, moveName: 'Body Slam', damage: intoDeoxys[13], target: 'Deoxys-Attack' }), attackerSnapshot: {}, defenderSnapshot: {} },
+  ];
+  const copierEvents = [
+    copierHit('copier1', 3, copierIntoMew[1]),
+    copierHit('copier2', 4, copierIntoMew[14]),
+    { ...damageEvent({ id: 'intocopier', turn: 5, moveName: 'Body Slam', damage: mewIntoCopier[8] }), attackerSnapshot: {}, defenderSnapshot: copied },
+  ];
+  const infer = (name, events) => {
+    const estimate = (Object.values(inferHackmonsSpread(copierState(name), events, 0))[0] || {}).estimate || {};
+    const matches = estimate.matches || [];
+    const estimateStats = estimate.evs
+      ? calcPokemonSpreadStats(state.format, { ...truthMew, nature: estimate.nature, ivs: estimate.ivs, evs: estimate.evs })
+      : {};
+
+    return {
+      name,
+      atk: [estimateStats.atk, truthStats.atk],
+      def: [estimateStats.def, truthStats.def],
+      events: matches.map((m) => ({ id: m.eventId, observed: m.observedDamage, range: m.rollRange, outlier: m.outlier || null })),
+      modifiers: (estimate.inferredModifiers || []).map((m) => m.modifier?.id + (m.adopted ? ' (adopted)' : '')),
+      inRange: matches.length === events.length
+        && matches.every((m) => !m.outlier && m.rollRange?.[0] <= m.observedDamage && m.observedDamage <= m.rollRange?.[1]),
+    };
+  };
+  const near = ([estimate, truth]) => typeof estimate === 'number' && Math.abs(estimate - truth) <= truth * 0.1;
+  // control: without the copier hits nothing constrains Def, so it stays at the prior (diagnostic only)
+  const control = infer('atk-hits-only', atkEvents);
+  const both = infer('with-copier-hits', [...atkEvents, ...copierEvents]);
+
+  // a copier of ANOTHER mon (the copied mon switched out, a disguised Zoroark revealed since): its stats
+  // were that mon's, so the hit is left out rather than read with Mew's spread or Vaporeon's own
+  const thirdMon = { ...copierHit('third-mon', 6, 150), attackerSnapshot: { transformedInto: 'p2a: Zoroark' } };
+  const withThird = infer('copier-of-a-third-mon', [...atkEvents, ...copierEvents, thirdMon]);
+
+  results.push({ ...control, defNear: near(control.def), ok: control.inRange && near(control.atk) });
+  results.push({ ...both, ok: both.inRange && !both.modifiers.length && near(both.atk) && near(both.def) });
+  results.push({
+    name: withThird.name,
+    ids: withThird.events.map((e) => e.id),
+    def: withThird.def,
+    ok: !withThird.events.some((e) => e.id === 'third-mon') && JSON.stringify(withThird.def) === JSON.stringify(both.def),
+  });
 
   FAILED = results.some((result) => !result.ok);
 } else if (MODE === 'applycoherence') {

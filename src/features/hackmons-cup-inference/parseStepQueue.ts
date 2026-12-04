@@ -262,6 +262,7 @@ const clonePokemonSnapshot = (
   revealedAbility: snapshot?.revealedAbility || undefined,
   flashFire: !!snapshot?.flashFire,
   teraShell: snapshot?.teraShell || undefined,
+  transformedInto: snapshot?.transformedInto || undefined,
 });
 
 const getPokemonSnapshot = (
@@ -324,9 +325,9 @@ interface ChunkMutableState {
   moveRepeatState: Map<string, { moveId: string; count: number; }>;
   defenseCurlState: Set<string>;
   dynamaxedState: Set<string>;
-  // mons transformed since their last switch-in: Transform copies the target's actual non-HP stats
-  // (sim transformInto(): storedStats), which no spread of the copier's own can model
-  transformedState: Set<string>;
+  // mons transformed since their last switch-in, to the mon each copied: Transform copies the target's
+  // actual non-HP stats (sim transformInto(): storedStats), so the copier's own spread models none of them
+  transformedState: Map<string, string>;
   activeStintState: Map<string, number>;
   activeSlotStintState: Map<string, number>;
   trickRoomActive: boolean;
@@ -370,7 +371,7 @@ const createParserState = (): ChunkMutableState => ({
   // moveRepeatState's own scaling, and (unlike moveRepeatState) never resets on a miss/different move
   defenseCurlState: new Set(),
   dynamaxedState: new Set(),
-  transformedState: new Set(),
+  transformedState: new Map(),
   // per-mon count of how many times it's been sent out (bumped on every switch-in) -- two of a mon's
   // moves sharing a stint but NOT sharing a moveName prove it wasn't Choice-locked during that stint
   activeStintState: new Map(),
@@ -424,7 +425,7 @@ const cloneParserState = (
   moveRepeatState: new Map([...state.moveRepeatState].map(([id, entry]) => [id, { ...entry }])),
   defenseCurlState: new Set(state.defenseCurlState),
   dynamaxedState: new Set(state.dynamaxedState),
-  transformedState: new Set(state.transformedState),
+  transformedState: new Map(state.transformedState),
   activeStintState: new Map(state.activeStintState),
   activeSlotStintState: new Map(state.activeSlotStintState),
   trickRoomActive: state.trickRoomActive,
@@ -971,11 +972,36 @@ const processChunk = (
         return;
       }
 
+      // `-transform|COPIER|TARGET`: the copier takes the target's stats, boosts, types & ability, so its
+      // ability starts a new (unrevealed) epoch
       if (type === '-transform') {
         const pokemon = parsePokemonToken(parts[2]);
+        const target = parsePokemonToken(parts[3]);
 
         if (pokemon.id) {
-          transformedState.add(pokemon.id);
+          transformedState.set(pokemon.id, target.id);
+
+          const history = abilityHistoryState.get(pokemon.id) || [];
+          const epoch = Math.max(1, history.length);
+
+          history[epoch] = undefined;
+          abilityHistoryState.set(pokemon.id, history);
+
+          const targetSnapshot = pokemonState.get(target.id);
+
+          pokemonState.set(pokemon.id, {
+            ...clonePokemonSnapshot(pokemonState.get(pokemon.id)),
+            types: targetSnapshot?.typeChanged && targetSnapshot.types?.length ? [...targetSnapshot.types] : null,
+            typeChanged: !!targetSnapshot?.typeChanged,
+            abilityConfirmed: false,
+            abilityEpoch: epoch,
+            revealedAbility: undefined,
+            transformedInto: target.id || undefined,
+          });
+
+          if (target.id) {
+            boostState.set(pokemon.id, cloneBoosts(getBoosts(boostState, target.id)));
+          }
         }
 
         return;
@@ -1568,11 +1594,17 @@ const processChunk = (
         count: (pendingMove.moveRepeatCount || 0) + 1,
       });
 
-      // a transformed side's stats were its target's (and its own HP), so its spread can't model the hit
+      // a transformed side's stats were its target's (and its own HP): modelled only between the copier and
+      // the mon it copied, whose spread then sets both sides' stats -- any other hit needs a third spread
+      const attackerCopied = transformedState.get(pendingMove.attackerId);
+      const defenderCopied = transformedState.get(defender.id);
+      const copyPair = attackerCopied
+        ? attackerCopied === defender.id && !defenderCopied
+        : defenderCopied === pendingMove.attackerId;
+
       if (
         FormulaBypassingMoveIds.has(formatId(pendingMove.moveName))
-          || transformedState.has(pendingMove.attackerId)
-          || transformedState.has(defender.id)
+          || ((attackerCopied || defenderCopied) && !copyPair)
       ) {
         hpState.set(defender.id, hp.hp);
         maxHpState.set(defender.id, maxHp);

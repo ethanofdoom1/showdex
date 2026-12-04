@@ -936,8 +936,8 @@ const applyEventPokemonSnapshot = (
   }
 
   const dex = getGenDexForFormat(format);
-  // the parser drops every event with a transformed side, so any snapshot is of an untransformed mon,
-  // whatever it has transformed into since (the live transformedForme would reshape past events)
+  // the live transformedForme is whatever the mon has transformed into NOW and would reshape past events;
+  // a copier's event-time species comes in as its speciesForme instead (eventCalcBase())
   const speciesTypes = dex?.species.get(pokemon.speciesForme as never)?.types as Showdown.TypeName[];
   const eventTypes = snapshot.typeChanged && snapshot.types?.length
     ? snapshot.types
@@ -1037,6 +1037,19 @@ function resolveEventRelation(
 
   return null;
 }
+
+// the other side of the hit had transformed into the candidate (the parser keeps no other transformed
+// hit), so its non-HP stats, species and ability were the candidate's: both calc sides read the spread
+const eventCopiesCandidate = (
+  event: HackmonsInferenceEvent,
+  relation: EventRelation,
+): boolean => (
+  relation === 'attacker'
+    ? !!event.attackerId && event.defenderSnapshot?.transformedInto === event.attackerId
+    : relation === 'defender'
+      ? !!event.defenderId && event.attackerSnapshot?.transformedInto === event.defenderId
+      : false
+);
 
 // Showdown only logs `-hitcount` for a multi-hit move whose `smartTarget` isn't a boolean, so a
 // smart-targeting multi-hit move (Dragon Darts) lands twice with NO hit count in the log -- falling
@@ -1492,12 +1505,25 @@ const eventCalcBase = (
 
   const attackerPlayer = state[attackerMatch.playerKey];
   const defenderPlayer = state[defenderMatch.playerKey];
+  const candidateSnapshot = relation === 'attacker' ? event.attackerSnapshot : event.defenderSnapshot;
+  const candidateAtEvent = applyInferencePokemonAssumptions(applyEventPokemonSnapshot(
+    state.format,
+    candidatePokemon,
+    candidateSnapshot,
+  ), !candidateSnapshot?.abilityConfirmed, modifierOverride);
+  // a copier keeps its own HP, level, item & status; the stats it copied are set per spread
+  // (evaluateCandidateEvent()), and an ability revealed since its Transform overrides the candidate's
+  const asOther = (pokemon: CalcdexPokemon): CalcdexPokemon => (context.copied ? {
+    ...pokemon,
+    speciesForme: candidatePokemon.speciesForme,
+    baseStats: { ...candidatePokemon.baseStats, hp: pokemon.baseStats?.hp },
+    dirtyBaseStats: null,
+    ability: candidateAtEvent.ability,
+    dirtyAbility: null,
+    abilityToggled: candidateAtEvent.abilityToggled,
+  } : pokemon);
   const attackerSide: CalcdexPokemon = relation === 'attacker' ? {
-    ...applyInferencePokemonAssumptions(applyEventPokemonSnapshot(
-      state.format,
-      candidatePokemon,
-      event.attackerSnapshot,
-    ), !event.attackerSnapshot?.abilityConfirmed, modifierOverride),
+    ...candidateAtEvent,
     boosts: cloneBoostSnapshot(event.attackerBoosts),
     status: event.attackerStatus ?? candidatePokemon.status,
     // Rage Fist's base power depends on how many times the attacker has been hit prior to this
@@ -1508,7 +1534,7 @@ const eventCalcBase = (
     moveRepeatCount: event.attackerMoveRepeatCount || 0,
     defenseCurled: !!event.attackerDefenseCurled,
     useMax: !!event.attackerDynamaxed,
-  } : applyInferencePokemonAssumptions(applyEventPokemonSnapshot(state.format, {
+  } : applyInferencePokemonAssumptions(applyEventPokemonSnapshot(state.format, asOther({
     ...attackerMatch.pokemon,
     boosts: cloneBoostSnapshot(event.attackerBoosts),
     status: event.attackerStatus ?? attackerMatch.pokemon.status,
@@ -1516,20 +1542,16 @@ const eventCalcBase = (
     moveRepeatCount: event.attackerMoveRepeatCount || 0,
     defenseCurled: !!event.attackerDefenseCurled,
     useMax: !!event.attackerDynamaxed,
-  }, event.attackerSnapshot));
+  }), event.attackerSnapshot));
   const defenderSide: CalcdexPokemon = relation === 'defender' ? {
-    ...applyInferencePokemonAssumptions(applyEventPokemonSnapshot(
-      state.format,
-      candidatePokemon,
-      event.defenderSnapshot,
-    ), !event.defenderSnapshot?.abilityConfirmed, modifierOverride),
+    ...candidateAtEvent,
     boosts: cloneBoostSnapshot(event.defenderBoosts),
     status: event.defenderStatus ?? candidatePokemon.status,
-  } : applyInferencePokemonAssumptions(applyEventPokemonSnapshot(state.format, {
+  } : applyInferencePokemonAssumptions(applyEventPokemonSnapshot(state.format, asOther({
     ...defenderMatch.pokemon,
     boosts: cloneBoostSnapshot(event.defenderBoosts),
     status: event.defenderStatus ?? defenderMatch.pokemon.status,
-  }, event.defenderSnapshot));
+  }), event.defenderSnapshot));
 
   // the defender's HP was previously left at whatever it is RIGHT NOW, several turns after this
   // event -- wrong for anything that reads it (Multiscale, Crush Grip, Super Fang), and the reason
@@ -1659,15 +1681,31 @@ const evaluateCandidateEvent = (
       relation === 'attacker' ? event.attackerStartHp : event.startHp,
       relation === 'attacker' ? event.attackerMaxHp : event.maxHp,
     );
-    const attackerWithEventHp = relation === 'attacker' ? candidateWithEventHp : base.other;
-    const defenderWithEventHp = relation === 'defender' ? candidateWithEventHp : base.other;
+    // a copier's non-HP stats are this spread's. All six go in: the calc recomputes EVERY stat from the
+    // species when rawStats lacks one, which would silently drop the copied ones
+    const other: CalcdexPokemon = context.copied ? {
+      ...base.other,
+      spreadStats: {
+        hp: base.other.spreadStats?.hp || base.other.maxhp,
+        ...Object.fromEntries(StatNames
+          .filter((stat) => stat !== 'hp' && typeof candidateSpreadStats?.[stat] === 'number')
+          .map((stat) => [stat, candidateSpreadStats[stat]])),
+      } as Showdown.StatsTable,
+    } : base.other;
+    const attackerWithEventHp = relation === 'attacker' ? candidateWithEventHp : other;
+    const defenderWithEventHp = relation === 'defender' ? candidateWithEventHp : other;
     const defenderCandidate = defenderWithEventHp;
     const { field } = base;
 
     try {
       // the other participant's calc object only reads its opponent's ability/species (Ruin
-      // cancellation), which the base candidate shares with every spread -- so it's built once
+      // cancellation), which the base candidate shares with every spread -- so it's built once, unless
+      // its stats are the spread's own
       const otherSmogon = () => {
+        if (context.copied) {
+          return createSmogonPokemon(state.format, state.gameType, other, relation === 'attacker' ? null : context.moveName, base.candidate);
+        }
+
         if (base.smogonOther === undefined) {
           base.smogonOther = relation === 'attacker'
             ? createSmogonPokemon(state.format, state.gameType, base.other, null, base.candidate)
@@ -1976,6 +2014,8 @@ interface DamageEventContext {
   attackerMatch: ReturnType<typeof findPokemonByLogName>;
   defenderMatch: ReturnType<typeof findPokemonByLogName>;
   relation: EventRelation;
+  /** The other side had transformed into the candidate: its stats are the spread's too. */
+  copied: boolean;
   influence: ReturnType<typeof getMoveInfluence>;
   relevantStats: Showdown.StatName[];
   moveName: MoveName;
@@ -2237,16 +2277,19 @@ const resolveDamageEventContext = (
   const moveName = resolveEventMoveName(state, event, attackerMatch?.pokemon);
   const influence = getMoveInfluence(state, { ...event, moveName });
   const relevantStats = new Set<Showdown.StatName>();
+  const copied = eventCopiesCandidate(event, relation);
 
   if (
-    (influence.offensivePokemon === 'source' && relation === 'attacker')
+    copied
+      || (influence.offensivePokemon === 'source' && relation === 'attacker')
       || (influence.offensivePokemon === 'target' && relation === 'defender')
   ) {
     influence.offensiveStats.forEach((stat) => relevantStats.add(stat));
   }
 
   if (
-    (influence.defensivePokemon === 'target' && relation === 'defender')
+    copied
+      || (influence.defensivePokemon === 'target' && relation === 'defender')
       || (influence.defensivePokemon === 'source' && relation === 'attacker')
   ) {
     influence.defensiveStats.forEach((stat) => relevantStats.add(stat));
@@ -2266,6 +2309,7 @@ const resolveDamageEventContext = (
     attackerMatch,
     defenderMatch,
     relation,
+    copied,
     influence,
     relevantStats: StatNames.filter((stat) => relevantStats.has(stat)),
     moveName,
@@ -2871,6 +2915,40 @@ const extremalSpread = (
   return { nature, ivs, evs };
 };
 
+// a copier's hit reads the spread on both sides, so no single direction maximises it: the most damage
+// comes with the attacking stats high and the defending ones low, the least the other way round
+const copierExtremalSpread = (
+  format: string,
+  raise: Showdown.StatNameNoHp[],
+  lower: Showdown.StatNameNoHp[],
+): { nature: Showdown.PokemonNature; ivs: Showdown.StatsTable; evs: Showdown.StatsTable; } => {
+  const ivs = blankSpread(DefaultIv);
+  const evs = blankSpread(DefaultEv);
+  const raised = raise.filter((stat) => !lower.includes(stat));
+  const lowered = lower.filter((stat) => !raise.includes(stat));
+
+  raised.forEach((stat) => {
+    ivs[stat] = 31;
+    evs[stat] = 252;
+  });
+
+  lowered.forEach((stat) => {
+    ivs[stat] = 0;
+    evs[stat] = 0;
+  });
+
+  const nature = PokemonNatures.find((candidateNature) => {
+    const natureData = getGenDexForFormat(format)?.natures.get(formatId(candidateNature) as never) as {
+      plus?: Showdown.StatNameNoHp;
+      minus?: Showdown.StatNameNoHp;
+    };
+
+    return raised.includes(natureData?.plus) && lowered.includes(natureData?.minus);
+  }) || NeutralNature;
+
+  return { nature, ivs, evs };
+};
+
 const evaluateExtremalFeasibility = (
   state: CalcdexBattleState,
   event: HackmonsInferenceEvent,
@@ -2885,8 +2963,13 @@ const evaluateExtremalFeasibility = (
     return {};
   }
 
-  const high = extremalSpread(state.format, stats, 'high');
-  const low = extremalSpread(state.format, stats, 'low');
+  const { offensiveStats, defensiveStats } = context.influence;
+  const high = context.copied
+    ? copierExtremalSpread(state.format, offensiveStats, defensiveStats)
+    : extremalSpread(state.format, stats, 'high');
+  const low = context.copied
+    ? copierExtremalSpread(state.format, defensiveStats, offensiveStats)
+    : extremalSpread(state.format, stats, 'low');
   const highSpreadStats = calcPokemonSpreadStats(state.format, {
     ...candidatePokemon,
     nature: high.nature,
@@ -4329,16 +4412,19 @@ const determineSearchStats = (
     const relation = resolveEventRelation(state, event, candidatePokemon);
     const attacker = findPokemonByLogName(state, event.attackerName, event.attackerKey, event.attackerId)?.pokemon;
     const influence = getMoveInfluence(state, { ...event, moveName: resolveEventMoveName(state, event, attacker) });
+    const copied = eventCopiesCandidate(event, relation);
 
     if (
-      (relation === 'attacker' && influence.offensivePokemon === 'source')
+      copied
+        || (relation === 'attacker' && influence.offensivePokemon === 'source')
         || (relation === 'defender' && influence.offensivePokemon === 'target')
     ) {
       influence.offensiveStats.forEach((stat) => stats.add(stat));
     }
 
     if (
-      ((relation === 'attacker' && influence.defensivePokemon === 'source')
+      (copied
+        || (relation === 'attacker' && influence.defensivePokemon === 'source')
         || (relation === 'defender' && influence.defensivePokemon === 'target'))
         && influence.defensiveStats.length
     ) {
@@ -4799,8 +4885,16 @@ export const inferHackmonsSpread = (
   events.forEach((event) => {
     const attackerMatch = findPokemonByLogName(state, event.attackerName, event.attackerKey, event.attackerId);
     const defenderMatch = findPokemonByLogName(state, event.defenderName, event.defenderKey, event.defenderId);
-    const related = [attackerMatch, defenderMatch]
-      .filter((match) => match?.playerKey === state.opponentKey && !!match?.pokemon?.calcdexId);
+    // a side transformed at the time had another mon's stats: the hit says nothing of its own spread, and
+    // nothing of its opponent's unless that is the mon it copied (an Illusion revealed since re-keys the
+    // hit to a mon the copier never copied)
+    const fits = (own: HackmonsInferencePokemonSnapshot, other: HackmonsInferencePokemonSnapshot, id: string) => (
+      !own?.transformedInto && (!other?.transformedInto || other.transformedInto === id)
+    );
+    const related = [
+      fits(event.attackerSnapshot, event.defenderSnapshot, event.attackerId) ? attackerMatch : null,
+      fits(event.defenderSnapshot, event.attackerSnapshot, event.defenderId) ? defenderMatch : null,
+    ].filter((match) => match?.playerKey === state.opponentKey && !!match?.pokemon?.calcdexId);
 
     related.forEach((match) => {
       const id = match.pokemon.calcdexId;

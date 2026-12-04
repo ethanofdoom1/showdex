@@ -277,6 +277,12 @@ export interface HackmonsInferencePokemonSnapshot {
    * effectiveness line says nothing about the move's type.
    */
   teraShell?: boolean;
+
+  /**
+   * The id of the mon this one had transformed into (Transform, Imposter): its non-HP stats, species,
+   * types and ability were that mon's. The parser only keeps such a hit when that mon is the other side.
+   */
+  transformedInto?: string;
 }
 
 export interface HackmonsInferenceAssumptions {
