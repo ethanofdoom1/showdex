@@ -26,6 +26,7 @@ export type HackmonsModifierScope =
   | 'global-both'
   | 'super-effective-taken'
   | 'resisted-dealt'
+  | 'super-effective-dealt'
   | 'full-hp-taken'
   | 'stab'
   | 'extra-hit'
@@ -99,6 +100,11 @@ export interface HackmonsUnexplainedOutlier {
    * observed / lowest roll], the upper end null for a KO (its observed damage is only a lower bound).
    */
   neededMultiplier: [number, number | null];
+  /**
+   * Whether the hit fits some spread on its own (the window holds x1): it conflicts with the spread the
+   * OTHER hits need, so the missing effect is on them -- no suspects are listed for this hit then.
+   */
+  reachableAlone: boolean;
   /** Known items/abilities whose effect on this hit falls in that window (empty when none does). */
   suspects: string[];
 }
@@ -356,6 +362,17 @@ export interface HackmonsInferenceEvent {
    * @since 1.3.0
    */
   attackerHitCounter?: number;
+
+  /**
+   * Whether no other active mon moved after this hit's attacker this turn -- Analytic's condition (the
+   * calc would otherwise guess it from the two mons' Speeds, which the search is varying).
+   */
+  attackerMovedLast?: boolean;
+
+  /**
+   * Whether the target switched in this turn -- Stakeout's condition.
+   */
+  defenderSwitchedIn?: boolean;
 
   /**
    * For a move whose power doubles on something earlier in the same turn (*Avalanche*, *Revenge*,

@@ -322,10 +322,12 @@ export const HackmonsSpreadEstimate = ({
 
             return (
               <span key={unexplained.eventId} data-hackmons-unexplained-event={unexplained.eventId}>
-                {`Unexplained: ${unexplained.moveName} (turn ${unexplained.turn}) ${unexplained.relation === 'attacker' ? 'dealt' : 'took'} ${needed}`}
-                {unexplained.suspects.length
-                  ? ` — maybe ${unexplained.suspects.join(', ')}`
-                  : ' — no known item or ability fits'}
+                {`Unexplained: ${unexplained.moveName} (turn ${unexplained.turn})`}
+                {unexplained.reachableAlone
+                  ? ' fits another spread, but not with the other hits — something else (a second item/ability?) is boosting or cutting those'
+                  : ` ${unexplained.relation === 'attacker' ? 'dealt' : 'took'} ${needed}${unexplained.suspects.length
+                    ? ` — maybe ${unexplained.suspects.join(', ')}`
+                    : ' — no known item or ability fits'}`}
               </span>
             );
           })}

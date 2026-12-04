@@ -656,4 +656,25 @@ describe('parseHackmonsInferenceEvents()', () => {
 
     expect(mewAbilityPerHit).toEqual([[1, 'Rough Skin'], [2, 'Rough Skin'], [3, 'Insomnia'], [6, 'Rough Skin']]);
   });
+
+  it('reads a pair as of the turn start through gen 7, and as of its first mover from gen 8', () => {
+    const pairAfterTailwind = (gen: number) => parseHackmonsInferenceEvents([
+      `|gen|${gen}`,
+      '|gametype|doubles',
+      '|switch|p1a: Whimsicott|Whimsicott, L50|100/100',
+      '|switch|p1b: Mew|Mew, L50|100/100',
+      '|switch|p2a: Snorlax|Snorlax, L50|100/100',
+      '|turn|1',
+      '|move|p1a: Whimsicott|Tailwind|p1a: Whimsicott',
+      '|-sidestart|p1: Viewer|move: Tailwind',
+      '|move|p1b: Mew|Psychic|p2a: Snorlax',
+      '|-damage|p2a: Snorlax|80/100',
+      '|move|p2a: Snorlax|Body Slam|p1b: Mew',
+      '|-damage|p1b: Mew|80/100',
+      '|turn|2',
+    ], `gen-order-${gen}`).events.find((event) => event.eventType === 'speed' && event.attackerName === 'Mew');
+
+    expect(pairAfterTailwind(9)?.attackerSide?.isTailwind).toBe(true);
+    expect(pairAfterTailwind(7)?.attackerSide?.isTailwind).toBe(false);
+  });
 });

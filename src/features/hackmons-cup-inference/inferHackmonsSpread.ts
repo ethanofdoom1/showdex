@@ -319,6 +319,14 @@ const ModifierCatalog: HackmonsModifierClass[] = [
     examples: ['Tinted Lens'],
   },
   {
+    id: 'item-superdealt-1.2',
+    slot: 'item',
+    scope: 'super-effective-dealt',
+    multiplier: 1.2,
+    representative: 'Expert Belt',
+    examples: ['Expert Belt'],
+  },
+  {
     // first species-conditional class: proposeWhen (see ModifierProposalRules) reads
     // `dex.species.get(...).nfe`, the same dex-accessor pattern used throughout this file rather
     // than hand-rolling an NFE species list
@@ -1522,7 +1530,14 @@ const eventCalcBase = (
   // event -- wrong for anything that reads it (Multiscale, Crush Grip, Super Fang), and the reason
   // the persistent roll cache never survived a turn: the live value is part of the context
   // signature, so every past event re-keyed (and re-calculated) on every sync
-  const attackerWithFaints = applyEventFaintCount(attackerSide, event.attackerFaintCount);
+  // Analytic & Stakeout hinge on the turn, not the mon: the toggle comes from what the log shows for
+  // this hit (the live toggle is whatever it is NOW)
+  const attackerAbilityId = formatId(attackerSide.ability);
+  const attackerWithFaints = applyEventFaintCount({
+    ...attackerSide,
+    ...(attackerAbilityId === 'analytic' ? { abilityToggled: !!event.attackerMovedLast } : null),
+    ...(attackerAbilityId === 'stakeout' ? { abilityToggled: !!event.defenderSwitchedIn } : null),
+  }, event.attackerFaintCount);
   const defenderWithFaints = applyEventGrounding(
     state,
     event,
@@ -1759,9 +1774,17 @@ const evaluateCandidateEvent = (
       // comparing final Speeds (`attacker.stats.spe > defender.stats.spe`, recomputed from rawStats).
       // Speed feeds nothing else in these moves' damage, so calc-only copies with an extreme raw Speed
       // pin that decision to the logged order and leave every other modifier to the calc
+      // Analytic: the calc boosts whenever the attacker is the SLOWER of the two, so one that moved first
+      // (toggle off, see eventCalcBase()) has its order pinned rather than left to the candidate's Speed
+      const analyticFirst = attacker.hasAbility('Analytic' as AbilityName)
+        && !event.attackerMovedLast
+        && !calcTurnOrder
+        && !context.influence.dependsOnSpeed;
       const [calcAttacker, calcDefender] = calcTurnOrder
         ? forceCalcTurnOrder(attacker, smogonDefender, event.powerDoubled === (calcTurnOrder === 'first'))
-        : [attacker, smogonDefender];
+        : analyticFirst
+          ? forceCalcTurnOrder(attacker, smogonDefender, true)
+          : [attacker, smogonDefender];
 
       const result = calculate(dex, calcAttacker, calcDefender, move, field, mods);
       const plainMove = partialCrit ? createEventMove(false)?.[0] : null;
@@ -1897,11 +1920,15 @@ const applyStatBoost = (
   return stat;
 };
 
+// paralysis quarters Speed before gen 7, halves it from gen 7 on
+const paralysisSpeedFactor = (gen?: number): number => (gen && gen < 7 ? 0.25 : 0.5);
+
 const applySpeedModifiers = (
   speed: number,
   boosts?: Partial<Showdown.StatsTableNoHp>,
   status?: Showdown.PokemonStatus | '',
   multiplier?: number,
+  gen?: number,
 ): number => {
   let modified = applyStatBoost(speed, boosts?.spe || 0);
 
@@ -1912,7 +1939,7 @@ const applySpeedModifiers = (
   }
 
   if (status === 'par') {
-    modified = Math.floor(modified / 2);
+    modified = Math.floor(modified * paralysisSpeedFactor(gen));
   }
 
   return modified;
@@ -1949,6 +1976,7 @@ interface SpeedEventContext {
   candidateItemSpeedMultiplier: number;
   candidateAtEvent: CalcdexPokemon | null;
   candidateAbilityConfirmed: boolean;
+  gen: number;
 }
 
 // `hpOverridden` mirrors applyEventHp()'s own guard: when the event carries this side's HP, the
@@ -2081,6 +2109,8 @@ const damageContextSignature = (
     !!event.attackerDynamaxed,
     event.attackerHitCounter || 0,
     event.powerDoubled,
+    !!event.attackerMovedLast,
+    !!event.defenderSwitchedIn,
     event.attackerMoveRepeatCount || 0,
     !!event.attackerDefenseCurled,
     cloneBoostSnapshot(event.attackerBoosts),
@@ -2341,6 +2371,7 @@ const knownAbilitySpeedMultiplier = (
   field: HackmonsInferenceFieldSnapshot,
   status: Showdown.PokemonStatus | '',
   snapshot?: HackmonsInferencePokemonSnapshot,
+  gen?: number,
 ): number => {
   const umbrella = formatId(pokemon?.dirtyItem ?? pokemon?.item) === 'utilityumbrella';
 
@@ -2351,8 +2382,8 @@ const knownAbilitySpeedMultiplier = (
     case 'sandrush': return field?.weather === 'Sand' ? 2 : 1;
     case 'slushrush': return ['Hail', 'Snow'].includes(field?.weather) ? 2 : 1;
     case 'surgesurfer': return field?.terrain === 'Electric' ? 2 : 1;
-    // x1.5 with any status, and paralysis no longer halves it (applySpeedModifiers() already did)
-    case 'quickfeet': return status === 'par' ? 3 : status ? 1.5 : 1;
+    // x1.5 with any status, and paralysis no longer slows it (cancelling what applySpeedModifiers() applies)
+    case 'quickfeet': return status === 'par' ? 1.5 / paralysisSpeedFactor(gen) : status ? 1.5 : 1;
     default: return 1;
   }
 };
@@ -2403,6 +2434,7 @@ const resolveSpeedEventContext = (
     candidateItemSpeedMultiplier: knownItemSpeedMultiplier(candidateAtEvent),
     candidateAtEvent,
     candidateAbilityConfirmed: !!candidateSnapshot?.abilityConfirmed,
+    gen: state.gen,
   };
 };
 
@@ -2427,11 +2459,11 @@ const resolveOtherSpeed = (
   const otherStatus = relation === 'attacker' ? event.defenderStatus : event.attackerStatus;
   const otherBoosts = relation === 'attacker' ? event.defenderBoosts : event.attackerBoosts;
   const otherMultiplier = otherItemSpeedMultiplier
-    * knownAbilitySpeedMultiplier(context.otherPokemon, event.field, otherStatus, otherSnapshot)
+    * knownAbilitySpeedMultiplier(context.otherPokemon, event.field, otherStatus, otherSnapshot, context.gen)
     * observedSpeedMultiplier(otherSnapshot)
     * (otherSide?.isTailwind ? 2 : 1);
 
-  return applySpeedModifiers(otherRawSpe, otherBoosts, otherStatus, otherMultiplier);
+  return applySpeedModifiers(otherRawSpe, otherBoosts, otherStatus, otherMultiplier, context.gen);
 };
 
 const resolveCandidateSpeedValues = (
@@ -2461,12 +2493,12 @@ const resolveCandidateSpeedValues = (
     : context.candidateAbilityConfirmed ? context.candidateAtEvent : null;
   const candidateMultiplier = (modifierOverride?.speedMultiplier || 1)
     * (modifierOverride?.item ? 1 : context.candidateItemSpeedMultiplier)
-    * (abilityHolder ? knownAbilitySpeedMultiplier(abilityHolder, event.field, candidateStatus, candidateSnapshot) : 1)
+    * (abilityHolder ? knownAbilitySpeedMultiplier(abilityHolder, event.field, candidateStatus, candidateSnapshot, context.gen) : 1)
     * observedSpeedMultiplier(candidateSnapshot)
     * (candidateSide?.isTailwind ? 2 : 1);
   const candidateSpeed = relation === 'attacker'
-    ? applySpeedModifiers(candidateRawSpe, event.attackerBoosts, event.attackerStatus, candidateMultiplier)
-    : applySpeedModifiers(candidateRawSpe, event.defenderBoosts, event.defenderStatus, candidateMultiplier);
+    ? applySpeedModifiers(candidateRawSpe, event.attackerBoosts, event.attackerStatus, candidateMultiplier, context.gen)
+    : applySpeedModifiers(candidateRawSpe, event.defenderBoosts, event.defenderStatus, candidateMultiplier, context.gen);
 
   return { candidateSpeed, otherSpeed };
 };
@@ -2885,9 +2917,21 @@ interface ModifierSearchResult {
   candidate: SpreadCandidate;
   matches: HackmonsDamageMatch[];
   inferredModifier: HackmonsInferredModifier;
+  // a second class adopted WITH it (the other slot): two hidden effects at once, which neither alone
+  // fits without breaking the hits the other explains
+  companion?: HackmonsInferredModifier;
   remainingOutliers: number;
   score: number;
 }
+
+// every class an adopted search result stands for
+const adoptedClasses = (
+  result: ModifierSearchResult,
+): HackmonsModifierClass[] => [result?.inferredModifier?.modifier, result?.companion?.modifier].filter(Boolean);
+
+const adoptedOverrideOf = (
+  result: ModifierSearchResult,
+): ModifierOverride => (result ? mergeModifierOverrides(...adoptedClasses(result).map(modifierOverrideFromClass)) : undefined);
 
 const candidateAbilityPinned = (
   events: HackmonsInferenceEvent[],
@@ -3056,6 +3100,12 @@ const ModifierProposalRules: ModifierProposalRule[] = [
     relation: 'attacker',
     outlierDirection: 'too-high',
     proposeWhen: (_state, event) => event.effectiveness === 'resisted',
+  },
+  {
+    id: 'item-superdealt-1.2',
+    relation: 'attacker',
+    outlierDirection: 'too-high',
+    proposeWhen: (_state, event) => event.effectiveness === 'super',
   },
   {
     id: 'ability-atk-0.5', relation: 'attacker', outlierDirection: 'too-low', offensiveStats: ['atk'],
@@ -3639,6 +3689,9 @@ const describeUnexplainedOutlier = (
   // a little slack for rounding (percent HP, a multiplier chained into the roll)
   const fits = (factor: number) => factor >= neededMultiplier[0] * 0.97
     && (neededMultiplier[1] === null || factor <= neededMultiplier[1] * 1.03);
+  // the hit alone fits SOME spread: what's off is the spread the other hits pull it to -- an effect on
+  // THEM (often a second one, beside a class already in play), not a missing multiplier on this hit
+  const reachableAlone = fits(1);
 
   return {
     eventId: match.eventId,
@@ -3649,7 +3702,8 @@ const describeUnexplainedOutlier = (
     observedDamage: observed,
     rollRange: match.rollRange,
     neededMultiplier,
-    suspects: context?.relation ? OutlierSuspects
+    reachableAlone,
+    suspects: context?.relation && !reachableAlone ? OutlierSuspects
       .filter((suspect) => suspect.relation === context.relation)
       .filter((suspect) => {
         const factor = suspect.factor(hit);
@@ -3754,6 +3808,8 @@ const searchModifierHypotheses = (
   const phaseOneOutlierIds = new Set(phaseOneMatches.filter((match) => !!match?.outlier).map((match) => match.eventId));
   const evaluated: ModifierSearchResult[] = [];
   const possible: HackmonsInferredModifier[] = [];
+  // classes that explained SOME outliers on their own, adopted or not -- the pool for pairs
+  const partial: HackmonsModifierClass[] = [];
 
   // disqualifying evidence (extension, §11): computed once per mon rather than per-hypothesis, since
   // both are per-mon facts (not tied to any one event's support)
@@ -3810,6 +3866,10 @@ const searchModifierHypotheses = (
     // replaces the old hardcoded id checks against 'ability-parental-bond'/'TypeChangeModifierIds'.
     const requiresEliminatedOutlier = !modifier.directEvidence;
 
+    if (supportIds.length) {
+      partial.push(modifier);
+    }
+
     if (!supportIds.length || collateral || (requiresEliminatedOutlier && !eliminatedOutliers)) {
       return;
     }
@@ -3831,14 +3891,108 @@ const searchModifierHypotheses = (
     });
   });
 
-  const adopted = evaluated
-    .sort((a, b) => (
-      a.remainingOutliers - b.remainingOutliers
-        || b.inferredModifier.supportingEventIds.length - a.inferredModifier.supportingEventIds.length
-        || b.score - a.score
-    ))[0];
+  const bySupport = (a: ModifierSearchResult, b: ModifierSearchResult) => (
+    a.remainingOutliers - b.remainingOutliers
+      || b.inferredModifier.supportingEventIds.length - a.inferredModifier.supportingEventIds.length
+      || b.score - a.score
+  );
+  let adopted = evaluated.sort(bySupport)[0];
 
-  endTimer('searchModifierHypotheses() ->', hypotheses.size, 'hypotheses searched, adopted:', adopted?.inferredModifier.modifier.id || '(none)');
+  // two hidden effects at once (a Parental Bond + Silk Scarf Kangaskhan): each class alone explains some
+  // outliers but breaks the hits the other explains, so no single one is adopted, or the adopted one
+  // leaves outliers. Pairs across the two slots, from classes that explained something on their own --
+  // held to the same screen, and only taken when they leave fewer outliers than the best single
+  if (!adopted || adopted.remainingOutliers) {
+    const pairs: [HackmonsModifierClass, HackmonsModifierClass][] = [];
+    const pairUp = (first: HackmonsModifierClass, second: HackmonsModifierClass) => {
+      if (first.slot !== second.slot && !pairs.some((pair) => pair.includes(first) && pair.includes(second))) {
+        pairs.push(first.slot === 'ability' ? [first, second] : [second, first]);
+      }
+    };
+
+    if (adopted) {
+      // the outliers the adopted class leaves only show their shape once it's in play (Huge Power fits
+      // the Earthquakes, the Slams stay high -- a Normal-scoped boost on top): their classes, from the
+      // adopted matches, each paired with it
+      const [adoptedClass] = adoptedClasses(adopted);
+      const remaining = adopted.matches.filter((match) => !!match?.outlier);
+
+      [
+        ...collectJointConflictTriggers(events, adopted.matches, phaseOneContexts)
+          .flatMap((trigger) => jointConflictModifierClasses(state, candidatePokemon, trigger, pinnedSlots)),
+        ...remaining.flatMap((match) => {
+          const event = events.find((candidateEvent) => candidateEvent.id === match.eventId);
+          const context = phaseOneContexts.get(match.eventId);
+          // its own move type's boosters too, even where a same-type hit fits (a roll at the top of its
+          // range) -- the pair's collateral screen is what decides
+          const type = event && context?.relation === 'attacker' && match.outlier === 'too-high'
+            ? getMoveData(state, event)?.type
+            : null;
+
+          return event && context?.relation ? [
+            ...modifierClassesForTrigger(state, {
+              event,
+              context,
+              outlier: match.outlier,
+              feasibility: {},
+            }, pinnedSlots, contradictingEventIds),
+            ...(type && !pinnedSlots.has('item') && TypeBoostItemByType[type] ? [itemTypeBoostClass(type)] : []),
+            ...(type && !pinnedSlots.has('ability') && TypeBoostAbilityByType[type] ? [abilityTypeBoostClass(type)] : []),
+          ] : [];
+        }),
+        ...partial,
+      ].forEach((second) => pairUp(adoptedClass, second));
+    } else {
+      partial.forEach((first, index) => partial.slice(index + 1).forEach((second) => pairUp(first, second)));
+    }
+
+    const pairResults = pairs.slice(0, 6).map(([first, second]): ModifierSearchResult => {
+      const modifierOverride = mergeModifierOverrides(modifierOverrideFromClass(first), modifierOverrideFromClass(second));
+      // eslint-disable-next-line no-use-before-define
+      const [candidate] = searchBestCandidates(state, events, candidatePokemon, rollCache, modifierOverride, phaseOneBest);
+
+      if (!candidate) {
+        return null;
+      }
+
+      const matches = evaluatePublishedMatches(state, events, candidatePokemon, candidate, phaseOneContexts, rollCache, modifierOverride);
+      const supportIds = allTriggers
+        .filter((trigger) => isInRangeMatch(matches.find((match) => match?.eventId === trigger.event.id)))
+        .map((trigger) => trigger.event.id);
+      const collateral = matches.some((match) => phaseOneInRangeIds.has(match?.eventId) && !!match?.outlier);
+      const eliminatedOutliers = [...phaseOneOutlierIds].filter((id) => supportIds.includes(id)).length;
+
+      if (collateral || !eliminatedOutliers || supportIds.length < 2) {
+        return null;
+      }
+
+      const relation = allTriggers.find((trigger) => supportIds.includes(trigger.event.id))?.context.relation;
+      const shared = {
+        adopted: true,
+        relation,
+        supportingEventIds: supportIds,
+        candidateSpread: { nature: candidate.nature, ivs: candidate.ivs, evs: candidate.evs },
+        candidateMatches: matches,
+        // applying either applies both
+        selection: modifierSelectionFromOverride(modifierOverride),
+      };
+
+      return {
+        candidate,
+        matches,
+        inferredModifier: { ...shared, modifier: first },
+        companion: { ...shared, modifier: second },
+        remainingOutliers: matches.filter((match) => !!match?.outlier).length,
+        score: candidate.score,
+      };
+    }).filter(Boolean).sort(bySupport);
+
+    if (pairResults[0] && pairResults[0].remainingOutliers < (adopted?.remainingOutliers ?? phaseOneOutlierIds.size)) {
+      [adopted] = pairResults;
+    }
+  }
+
+  endTimer('searchModifierHypotheses() ->', hypotheses.size, 'hypotheses searched, adopted:', adoptedClasses(adopted).map((modifier) => modifier.id).join('+') || '(none)');
 
   return { adopted, possible: adopted ? [] : possible };
 };
@@ -4770,6 +4924,11 @@ export const inferHackmonsSpread = (
         ? adoptedModifier.inferredModifier.modifier.slot
         : undefined,
     );
+
+    // a pair holds both slots
+    if (adoptedModifier?.companion) {
+      speedPinnedSlots.add(adoptedModifier.companion.modifier.slot);
+    }
     const speedSearch = speedTrigger
       ? searchSpeedModifierHypothesis(
         state,
@@ -4780,7 +4939,7 @@ export const inferHackmonsSpread = (
         speedContexts,
         speedTrigger,
         speedPinnedSlots,
-        adoptedModifier ? modifierOverrideFromClass(adoptedModifier.inferredModifier.modifier) : undefined,
+        adoptedOverrideOf(adoptedModifier),
         rollCache,
         adoptedModifier?.candidate || phaseOneBest,
       )
@@ -4789,13 +4948,14 @@ export const inferHackmonsSpread = (
 
     const best = adoptedSpeedModifier?.candidate || adoptedModifier?.candidate || phaseOneBest;
     const adoptedOverride = mergeModifierOverrides(
-      adoptedModifier ? modifierOverrideFromClass(adoptedModifier.inferredModifier.modifier) : undefined,
+      adoptedOverrideOf(adoptedModifier),
       adoptedSpeedModifier ? modifierOverrideFromClass(adoptedSpeedModifier.inferredModifier.modifier) : undefined,
     );
     const selection = modifierSelectionFromOverride(adoptedOverride);
     const adoptedSupportIds = new Set(adoptedModifier?.inferredModifier.supportingEventIds || []);
     const inferredModifiers = [
       ...(adoptedModifier ? [adoptedModifier.inferredModifier] : []),
+      ...(adoptedModifier?.companion ? [adoptedModifier.companion] : []),
       ...(adoptedSpeedModifier ? [adoptedSpeedModifier.inferredModifier] : []),
       ...modifierSearch.possible,
       ...speedSearch.possible,
@@ -4814,7 +4974,7 @@ export const inferHackmonsSpread = (
         adoptedOverride,
       ).map((match) => (
         adoptedModifier && adoptedSupportIds.has(match.eventId) && isInRangeMatch(match)
-          ? { ...match, outlier: null, explainedBy: adoptedModifier.inferredModifier.modifier.id }
+          ? { ...match, outlier: null, explainedBy: adoptedClasses(adoptedModifier).map((modifier) => modifier.id).join('+') }
           : match
       ))
       : adoptedModifier
@@ -4823,7 +4983,7 @@ export const inferHackmonsSpread = (
             ? {
               ...match,
               outlier: null,
-              explainedBy: adoptedModifier.inferredModifier.modifier.id,
+              explainedBy: adoptedClasses(adoptedModifier).map((modifier) => modifier.id).join('+'),
             }
             : match
         ))

@@ -906,6 +906,35 @@ if (MODE === 'forward') {
     results.push({ ...result, ok: !result.bare && result.modifiers.some((m) => m.startsWith('item-type-normal')) });
   }
 
+  // Expert Belt: two super-effective Thunderbolts beyond any Mew's SpA (had no class at all)
+  {
+    const state = unknownMew('expertbelt');
+    const truth = { ...state.p2.pokemon[0], item: 'Expert Belt', nature: 'Modest', ivs: fullIvs, evs: stats(0, 0, 0, 252, 0, 0) };
+    const bolt = forward(state, truth, state.p1.pokemon[0], 'Thunderbolt', [state.p2, state.p1]);
+    const result = summarize('expert-belt', state, [
+      mewHit('e1', 1, 'Thunderbolt', bolt[13], { effectiveness: 'super' }), mewHit('e2', 2, 'Thunderbolt', bolt[15], { effectiveness: 'super' }),
+    ]);
+    results.push({ ...result, ok: !result.bare && result.modifiers.some((m) => m.startsWith('item-superdealt-1.2')) });
+  }
+
+  // two hidden effects at once: Huge Power (every hit x2) AND a Silk Scarf (Normal hits x1.2). Huge
+  // Power alone leaves the Slams high, the Scarf alone can't reach anything -- only the pair fits
+  {
+    const state = unknownMew('pair');
+    const truth = { ...state.p2.pokemon[0], ability: 'Huge Power', item: 'Silk Scarf', nature: 'Serious', ivs: fullIvs, evs: zeroStats };
+    const vap = state.p1.pokemon[0];
+    const slam = forward(state, truth, vap, 'Body Slam', [state.p2, state.p1]);
+    const quake = forward(state, truth, vap, 'Earthquake', [state.p2, state.p1]);
+    const result = summarize('huge-power-plus-silk-scarf', state, [
+      mewHit('p1', 1, 'Body Slam', slam[3]), mewHit('p2', 2, 'Body Slam', slam[12]),
+      mewHit('p3', 3, 'Earthquake', quake[5]), mewHit('p4', 4, 'Earthquake', quake[14]),
+    ]);
+    results.push({
+      ...result,
+      ok: !result.bare && result.modifiers.some((m) => m.startsWith('ability-atk-2*')) && result.modifiers.some((m) => m.startsWith('item-type-normal-1.2*')),
+    });
+  }
+
   // a single critting Huge Power hit: crits were skipped by the trigger outright
   {
     const state = unknownMew('crit');

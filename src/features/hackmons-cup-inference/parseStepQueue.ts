@@ -71,6 +71,7 @@ interface PendingMove {
 interface PendingDamageEvent {
   turn: number;
   stepIndex: number;
+  defenderSwitchedIn?: boolean;
   attackerSlot?: string;
   attackerId: string;
   defenderSlot?: string;
@@ -346,6 +347,8 @@ interface ChunkMutableState {
   itemHistoryState: Map<string, (string | null)[]>;
   // per mon, the ability revealed for each ability epoch (see the snapshot's `abilityEpoch`)
   abilityHistoryState: Map<string, string[]>;
+  // from the log's `|gen|N`: through gen 7 a turn's order is fixed at its start, gen 8+ re-sorts it
+  gen?: number;
 }
 
 const createParserState = (): ChunkMutableState => ({
@@ -434,6 +437,7 @@ const cloneParserState = (
   itemEpochState: new Map(state.itemEpochState),
   itemHistoryState: new Map([...state.itemHistoryState].map(([id, items]) => [id, [...items]])),
   abilityHistoryState: new Map([...state.abilityHistoryState].map(([id, abilities]) => [id, [...abilities]])),
+  gen: state.gen,
 });
 
 // processes a single turn-chunk against the running (mutable) parser state, returning just that
@@ -529,10 +533,14 @@ const processChunk = (
     // but with no `move` line of its own, so it would land on whichever move came last
     let delayedHitTargetId: string = null;
 
+    // this turn's hits with the step they landed on, for the end-of-turn attackerMovedLast pass
+    const turnHits: { event: HackmonsInferenceEvent; stepIndex: number; }[] = [];
+
     const flushPendingDamageEvents = () => {
       pendingDamageEvents.forEach((pendingEvent) => {
         const pendingMove = pendingMoves.get(pendingEvent.attackerId);
 
+        turnHits.push({ event: null, stepIndex: pendingEvent.stepIndex });
         events.push({
           id: `${pendingEvent.turn}:${pendingEvent.stepIndex}:${pendingEvent.attackerId}:${pendingEvent.defenderId}:${formatId(pendingEvent.moveName)}`,
           turn: pendingEvent.turn,
@@ -563,6 +571,7 @@ const processChunk = (
           attackerStint: pendingMove?.attackerStint,
           defenderStint: pendingEvent.defenderStint,
           powerDoubled: pendingEvent.powerDoubled,
+          defenderSwitchedIn: pendingEvent.defenderSwitchedIn || undefined,
           survivalCapped: pendingEvent.survivalCapped || undefined,
           hitDamages: [...pendingEvent.hitDamages],
           recoilObserved: !!pendingEvent.recoilObserved,
@@ -579,6 +588,7 @@ const processChunk = (
           defenderSnapshot: clonePokemonSnapshot(pendingEvent.defenderSnapshot),
           rawLine: pendingEvent.rawLine,
         });
+        turnHits[turnHits.length - 1].event = events[events.length - 1];
       });
 
       pendingDamageEvents.clear();
@@ -595,7 +605,9 @@ const processChunk = (
           continue;
         }
 
-        const context = firstMove.orderContext;
+        // gen 8+ re-sorts the queue after every action, so the pair's order was decided when its first
+        // mover was picked; through gen 7 the whole turn's order was fixed at its start
+        const context = state.gen && state.gen <= 7 ? activeMoves[0].orderContext : firstMove.orderContext;
         const trickRoom = !!context?.trickRoom;
         // under Trick Room the first mover is the SLOWER one: swapped here, every consumer keeps
         // reading "attacker outsped defender"
@@ -661,6 +673,12 @@ const processChunk = (
       const fromTag = parts.find((part) => part.startsWith('[from]'))?.replace(/^\[from\]\s*/, '') || '';
       const ofToken = parts.find((part) => part.startsWith('[of]'))?.replace(/^\[of\]\s*/, '') || '';
       const fromAbility = /^ability:\s*(.+)$/i.exec(fromTag)?.[1] || '';
+
+      if (type === 'gen') {
+        state.gen = Number(parts[2]) || undefined;
+
+        return;
+      }
 
       // abilities: `-ability` with a [from] is a CHANGE (Trace, Receiver, Role Play, Worry Seed, ...),
       // without one a reveal; elsewhere a [from] ability tag reveals its owner's -- the [of] mon where the
@@ -1605,6 +1623,7 @@ const processChunk = (
           rawLine: step,
           defenderStint: (defender.slot ? activeSlotStintState.get(defender.slot) : null) || activeStintState.get(defender.id) || 0,
           survivalCapped,
+          defenderSwitchedIn: switchedInIds.has(defender.id),
           powerDoubled: turnHistoryPowerDoubled(formatId(pendingMove.moveName), {
             hitByTarget: directHits.has(`${pendingMove.attackerId}|${defender.id}`),
             targetHurt: defenderWasHurt,
@@ -1628,6 +1647,13 @@ const processChunk = (
 
     flushPendingDamageEvents();
     flushSpeedOrderEvents();
+
+    // Analytic: nobody else moved after this hit's attacker for the rest of the turn
+    turnHits.forEach(({ event, stepIndex }) => {
+      event.attackerMovedLast = !moveOrder.some((move) => (
+        move.attackerId !== event.attackerId && move.stepIndex > stepIndex
+      ));
+    });
   }
 
   return {
