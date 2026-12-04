@@ -309,6 +309,15 @@ const applyLive = (line) => {
   }
 };
 
+const uncoveredOutliers = (estimate) => {
+  const covered = new Set((estimate?.inferredModifiers || []).flatMap((m) => m.supportingEventIds || []));
+  const explained = new Set((estimate?.unexplainedOutliers || []).map((u) => u.eventId));
+
+  return (estimate?.matches || [])
+    .filter((m) => m.outlier && !covered.has(m.eventId) && !explained.has(m.eventId))
+    .map((m) => m.eventId + ':' + m.moveName + ':' + m.outlier);
+};
+
 const syncs = [];
 let lastEventCount = 0;
 let lastOutput = {};
@@ -333,6 +342,8 @@ const sync = (upTo, turn) => {
     inferMs: +(t2 - t1).toFixed(2),
     mons: Object.keys(output).length,
     modifiers: Object.values(output).reduce((n, m) => n + (m?.estimate?.inferredModifiers?.length || 0), 0),
+    // outliers the published estimate shows with no suggestion (adopted or possible) explaining them
+    uncovered: Object.values(output).flatMap((m) => uncoveredOutliers(m?.estimate)),
     // every mon's full published estimate: two builds that agree here produced identical inference
     estimateHash: createHash('sha256').update(JSON.stringify(Object.entries(output).map(([id, m]) => [id, m?.estimate]))).digest('hex').slice(0, 16),
   });
@@ -379,6 +390,7 @@ const accuracy = Object.entries(lastOutput).map(([calcdexId, inference]) => {
     deltaPct: Object.fromEntries(Object.keys(real).map((stat) => [stat, +((100 * (guessed[stat] - real[stat])) / real[stat]).toFixed(1)])),
     adopted: (estimate.inferredModifiers || []).filter((m) => m.adopted).map((m) => m.modifier?.id),
     outliers: (estimate.matches || []).filter((m) => m.outlier).map((m) => m.moveName + ':' + m.outlier),
+    uncovered: uncoveredOutliers(estimate),
     real: truth.ability + ' @ ' + truth.item,
   };
 }).filter(Boolean);
@@ -430,6 +442,8 @@ process.stdout.write(JSON.stringify({
   transforms: lines.filter((line) => line.startsWith("|-transform|")).length,
   turns: turn,
   syncCount: syncs.length,
+  // every outlier that sat unexplained at ANY sync (shown to the user at that point), deduplicated
+  uncoveredEver: [...new Set(syncs.flatMap((s) => s.uncovered))],
   finalEvents: lastEventCount,
   calcCalls: syncs.reduce((sum, s) => sum + s.calcCalls, 0),
   inferMs: { total: total('inferMs'), median: pct('inferMs', 0.5), p95: pct('inferMs', 0.95), max: sorted('inferMs').at(-1) },
