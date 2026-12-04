@@ -1030,6 +1030,20 @@ if (MODE === 'forward') {
   });
   results.push(summarize('revealed-ability-not-live', hpState, [hpHit(0, hpRolls[3]), hpHit(1, hpRolls[12])], hpTruth, 'atk'));
 
+  // Mew's side is protected and Helping Handed RIGHT NOW (this turn's live volatiles): its earlier Body
+  // Slams were neither -- read with the live side they calc'd as blocked/boosted
+  {
+    const sideTruth = { ...createState('t').p2.pokemon[0], ability: '', item: '', nature: 'Adamant', ivs: fullIvs, evs: stats(0, 252, 0, 0, 0, 0) };
+    const sideState = leakState('live-side');
+    const sideRolls = forward(sideState, sideTruth, sideState.p1.pokemon[0], 'Body Slam', [sideState.p2, sideState.p1]);
+    sideState.p2 = { ...sideState.p2, side: { ...sideState.p2.side, isHelpingHand: true } };
+    sideState.p1 = { ...sideState.p1, side: { ...sideState.p1.side, isProtected: true } };
+    results.push(summarize('live-side-helping-hand-protect', sideState, [
+      hit('ls', 0, 'Mew', 'Vaporeon', 'Body Slam', sideRolls[3]),
+      hit('ls', 1, 'Mew', 'Vaporeon', 'Body Slam', sideRolls[12]),
+    ], sideTruth, 'atk'));
+  }
+
   results.push(vaporeonHits('calcdex-burn-on-our-attacker', { dirtyStatus: 'brn' }));
   results.push(vaporeonHits('calcdex-move-power-edit', { moveOverrides: { Waterfall: { basePower: 150 } } }));
 
@@ -1130,6 +1144,10 @@ if (MODE === 'forward') {
     };
   };
   const events = [pbHit('pb1', 1, 4), pbHit('pb2', 2, 11)];
+  // the parent hit KO'd: one hit landed (-hitcount 1), Mew at 0 -- only the parent's rolls happened
+  const koHit = (id, turn, roll) => ({
+    ...pbHit(id, turn, roll), hits: 1, hitDamages: [parent[roll]], damage: parent[roll], startHp: parent[roll], endHp: 0,
+  });
   const state = pbState('known-pb');
   const estimate = (Object.values(inferHackmonsSpread(state, events, 0))[0] || {}).estimate || {};
   const matches = estimate.matches || [];
@@ -1143,6 +1161,16 @@ if (MODE === 'forward') {
     ok: matches.length === events.length
       && matches.every((m) => !m.outlier && m.rollRange?.[0] <= m.observedDamage && m.observedDamage <= m.rollRange?.[1])
       && modifiers.length === 0,
+  });
+
+  const koMatch = ((Object.values(inferHackmonsSpread(pbState('known-pb-ko'), [...events, koHit('pb3', 3, 8)], 0))[0] || {}).estimate?.matches || [])
+    .find((m) => m.eventId === 'pb3');
+  results.push({
+    name: 'known-attacker-parental-bond-parent-ko',
+    range: koMatch?.rollRange,
+    oracleParent: [parent[0], parent[15]],
+    // the KO'd hit's modelled range is the parent's alone (parent + child would run ~25% higher)
+    ok: !!koMatch && koMatch.rollRange?.[1] <= parent[15] + 2,
   });
 
   FAILED = results.some((result) => !result.ok);

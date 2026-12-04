@@ -236,6 +236,7 @@ const cloneFieldSnapshot = (
   isMagicRoom: !!field.isMagicRoom,
   isWonderRoom: !!field.isWonderRoom,
   isGravity: !!field.isGravity,
+  neutralizingGas: field.neutralizingGas || undefined,
 });
 
 const clonePokemonSnapshot = (
@@ -487,6 +488,8 @@ const processChunk = (
     const pendingDamageEvents = new Map<string, PendingDamageEvent>();
     const orderForcedIds = new Set<string>();
     const instructedIds = new Set<string>();
+    // mons Helping Hand powered up this turn (`-singleturn|TARGET|Helping Hand|[of] USER`)
+    const helpingHandIds = new Set<string>();
 
     // this turn's history, for the moves turnHistoryPowerDoubled() covers
     const directHits = new Set<string>(); // `${victimId}|${attackerId}`
@@ -684,6 +687,14 @@ const processChunk = (
       // without one a reveal; elsewhere a [from] ability tag reveals its owner's -- the [of] mon where the
       // sim names one on these lines, else the line's own (`-heal` & Pickpocket/Magician `-item` name the
       // other mon as [of], so they're left out)
+      if (type === '-ability' && effectId(parts[3]) === 'neutralizinggas' && !fromTag) {
+        fieldState.neutralizingGas = parsePokemonToken(parts[2]).id || undefined;
+      }
+
+      if (type === '-end' && effectId(parts[3]) === 'neutralizinggas' && parsePokemonToken(parts[2]).id === fieldState.neutralizingGas) {
+        fieldState.neutralizingGas = undefined;
+      }
+
       if (type === '-ability') {
         if (fromTag) {
           // Trace/Receiver/Power of Alchemy name the changer's own previous ability; Trace & Role Play
@@ -965,6 +976,16 @@ const processChunk = (
 
         if (pokemon.id) {
           transformedState.add(pokemon.id);
+        }
+
+        return;
+      }
+
+      if (type === '-singleturn' && effectId(parts[3]) === 'helpinghand') {
+        const pokemon = parsePokemonToken(parts[2]);
+
+        if (pokemon.id) {
+          helpingHandIds.add(pokemon.id);
         }
 
         return;
@@ -1605,7 +1626,10 @@ const processChunk = (
           attackerStatus: getStatus(statusState, pendingMove.attackerId),
           defenderStatus: getStatus(statusState, defender.id),
           field: cloneFieldSnapshot(fieldState),
-          attackerSide: getSideSnapshot(screenState, tailwindState, pendingMove.attackerKey),
+          attackerSide: {
+            ...getSideSnapshot(screenState, tailwindState, pendingMove.attackerKey),
+            isHelpingHand: helpingHandIds.has(pendingMove.attackerId) || undefined,
+          },
           defenderSide: getSideSnapshot(screenState, tailwindState, defender.playerKey),
           attackerFaintCount: faintState.get(pendingMove.attackerKey) || 0,
           defenderFaintCount: faintState.get(defender.playerKey) || 0,

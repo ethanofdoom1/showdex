@@ -884,6 +884,11 @@ const applyEventPlayerSide = (
           isAuroraVeil: !!snapshot.isAuroraVeil,
           isTailwind: !!snapshot.isTailwind,
         } : null),
+        // the rest of the side is LIVE state (this turn's volatiles): the hit landed, so it wasn't
+        // protected; Helping Hand is the hit's own; Pursuit & Analytic already read the turn per hit
+        isProtected: false,
+        isHelpingHand: !!snapshot?.isHelpingHand,
+        isSwitching: undefined,
         spikes: 0,
         isSR: false,
       },
@@ -1533,8 +1538,12 @@ const eventCalcBase = (
   // Analytic & Stakeout hinge on the turn, not the mon: the toggle comes from what the log shows for
   // this hit (the live toggle is whatever it is NOW)
   const attackerAbilityId = formatId(attackerSide.ability);
+  // a third mon's Neutralizing Gas (the calc handles the hit's own two)
+  const gasHolder = event.field?.neutralizingGas;
+  const suppressed = (pokemonId: string) => !!gasHolder && gasHolder !== pokemonId;
   const attackerWithFaints = applyEventFaintCount({
     ...attackerSide,
+    ...(suppressed(event.attackerId) ? { ability: NoAbility } : null),
     ...(attackerAbilityId === 'analytic' ? { abilityToggled: !!event.attackerMovedLast } : null),
     ...(attackerAbilityId === 'stakeout' ? { abilityToggled: !!event.defenderSwitchedIn } : null),
   }, event.attackerFaintCount);
@@ -1542,7 +1551,10 @@ const eventCalcBase = (
     state,
     event,
     context,
-    applyEventFaintCount(defenderSide, event.defenderFaintCount),
+    applyEventFaintCount({
+      ...defenderSide,
+      ...(suppressed(event.defenderId) ? { ability: NoAbility } : null),
+    }, event.defenderFaintCount),
   );
   const allPlayers = ['p1', 'p2', 'p3', 'p4']
     .filter((k: CalcdexPlayerKey) => state[k]?.active)
@@ -1795,12 +1807,22 @@ const evaluateCandidateEvent = (
 
       // a multi-hit move that crit on only some of its hits: each hit's rolls come from the calc that
       // matches that hit, then the per-hit distributions convolve into the move's total as usual
-      const calculatedRolls = critDistributions.length === critMask.length
-        && plainDistributions.length === critMask.length
-        ? combineDamageDistributions(critMask.map((crit, index) => (
-          crit ? critDistributions[index] : plainDistributions[index]
-        )))
-        : extractDamageRolls(result);
+      // a Parental Bond hit whose parent KO'd landed once: only the parent's rolls happened, not the
+      // child's 25% on top. Only on a KO -- a single hit that didn't KO is evidence AGAINST Parental Bond
+      // (a hypothesis of it), and modelling it as the parent alone would hide that
+      const parentalBondParentOnly = attacker.hasAbility('Parental Bond' as AbilityName)
+        && move.hits === 1
+        && resolveEventHitCount(event) === 1
+        && eventDamageCensored(event)
+        && extractHitDistributions(result).length === 2;
+      const calculatedRolls = parentalBondParentOnly
+        ? extractHitDistributions(result)[0]
+        : critDistributions.length === critMask.length
+          && plainDistributions.length === critMask.length
+          ? combineDamageDistributions(critMask.map((crit, index) => (
+            crit ? critDistributions[index] : plainDistributions[index]
+          )))
+          : extractDamageRolls(result);
 
       if (event.maxHp === 100) {
         rolls = calculatedRolls;
@@ -2057,8 +2079,8 @@ const damageContextSignature = (
       : null;
 
     return [
-      // the screens & Tailwind now come from the event, so only the rest of the side still matters
-      // here (Helping Hand, Friend Guard, the pledges, ... -- none of which are snapshotted yet)
+      // the screens, Tailwind & Helping Hand come from the event, so only the rest of the side still
+      // matters here (Friend Guard, Battery, the pledges, ... -- none of which are snapshotted yet)
       {
         ...(sideOverridden
           ? {
@@ -2069,6 +2091,10 @@ const damageContextSignature = (
             isTailwind: null,
           }
           : player?.side),
+        // applyEventPlayerSide() always sets these from the hit, never the live side
+        isProtected: null,
+        isHelpingHand: null,
+        isSwitching: null,
         // applyEventPlayerSide() always resets these for an event calc
         spikes: null,
         isSR: null,
@@ -4710,6 +4736,12 @@ const describeSpeedBound = (
       ? ` (×${adoptedSpeedModifier.multiplier} ${adoptedSpeedModifier.slot} assumed → raw ${adoptedSpeedModifier.multiplier > 1 ? '≥' : '≤'} ${Math.round(bound / adoptedSpeedModifier.multiplier)})`
       : ''
   );
+
+  // a conditional class's multiplier held on some pairs only (Swift Swim in rain), so it can't be
+  // divided out of a bound -- say where it was assumed instead
+  if (adoptedSpeedModifier?.conditionalSpeed) {
+    notes.push(`${adoptedSpeedModifier.representative} assumed (×${adoptedSpeedModifier.multiplier} only while its condition held)`);
+  }
 
   if (lowerBounds.length) {
     const tightest = lowerBounds.reduce((best, o) => (o.bound > best.bound ? o : best));

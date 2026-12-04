@@ -677,4 +677,31 @@ describe('parseHackmonsInferenceEvents()', () => {
     expect(pairAfterTailwind(9)?.attackerSide?.isTailwind).toBe(true);
     expect(pairAfterTailwind(7)?.attackerSide?.isTailwind).toBe(false);
   });
+
+  it('snapshots Helping Hand on the boosted attacker and a third mon\'s Neutralizing Gas on the field', () => {
+    const { events } = parseHackmonsInferenceEvents([
+      '|gametype|doubles',
+      '|switch|p1a: Mew|Mew, L50|100/100',
+      '|switch|p1b: Weezing|Weezing-Galar, L50|100/100',
+      '|-ability|p1b: Weezing|Neutralizing Gas',
+      '|switch|p2a: Snorlax|Snorlax, L50|100/100',
+      '|switch|p2b: Clefable|Clefable, L50|100/100',
+      '|turn|1',
+      '|move|p2b: Clefable|Helping Hand|p2a: Snorlax',
+      '|-singleturn|p2a: Snorlax|Helping Hand|[of] p2b: Clefable',
+      '|move|p2a: Snorlax|Body Slam|p1a: Mew',
+      '|-damage|p1a: Mew|60/100',
+      '|turn|2',
+      '|switch|p1b: Blissey|Blissey, L50|100/100',
+      '|-end|p1b: Weezing|ability: Neutralizing Gas',
+      '|move|p2a: Snorlax|Body Slam|p1a: Mew',
+      '|-damage|p1a: Mew|30/100',
+    ], 'helping-hand-gas');
+
+    const hits = events.filter((event) => event.eventType !== 'speed').map((event) => [
+      event.turn, !!event.attackerSide?.isHelpingHand, event.field?.neutralizingGas || null,
+    ]);
+
+    expect(hits).toEqual([[1, true, 'p1bweezing'], [2, false, null]]);
+  });
 });

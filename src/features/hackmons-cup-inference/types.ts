@@ -140,6 +140,12 @@ export interface HackmonsInferenceFieldSnapshot {
   isMagicRoom?: boolean;
   isWonderRoom?: boolean;
   isGravity?: boolean;
+
+  /**
+   * The id of the Pokemon whose Neutralizing Gas was out at the time: every OTHER mon's ability was
+   * suppressed. (The calc only suppresses when the holder is one of the hit's two mons.)
+   */
+  neutralizingGas?: string;
 }
 
 /**
@@ -156,6 +162,11 @@ export interface HackmonsInferenceSideSnapshot {
   isLightScreen?: boolean;
   isAuroraVeil?: boolean;
   isTailwind?: boolean;
+
+  /**
+   * Attacker's side only: Helping Hand was used on the attacker this turn (x1.5).
+   */
+  isHelpingHand?: boolean;
 }
 
 export interface HackmonsInferencePokemonSnapshot {
