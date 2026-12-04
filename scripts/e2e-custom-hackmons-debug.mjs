@@ -1388,6 +1388,15 @@ const waitForBattleProgress = async (page, battleId, previousLength) => page.wai
   { timeout: 2500 },
 );
 
+// the client plays a turn's lines (with animations) well after they arrive in the stepQueue, and the
+// Calcdex syncs at the end of that playback -- a snapshot taken before it reads the PREVIOUS turn's
+// inference (what looked like "the inference lags a turn behind the log"). Wait for the playback to end
+const waitForQueueEnd = async (page, battleId) => page.waitForFunction(
+  (roomId) => !!window.app?.rooms?.[roomId]?.battle?.atQueueEnd,
+  battleId,
+  { timeout: 15000 },
+).catch(() => console.log('Queue-end wait timed out; snapshotting mid-playback'));
+
 // a forced-switch decision (after a faint) is a separate replacement phase from a normal simultaneous
 // move turn, and can take longer than the standard progress-wait to be server-confirmed. Submitting
 // another action while `requestType` is still 'switch' re-sends an already-in-flight decision, which
@@ -2231,6 +2240,18 @@ try {
 
   await Promise.all(pages.map((page, index) => focusBattleRoom(page, battleIds[index])));
 
+  // TRACE_SYNC=1: record every sync stage on the viewer's page (no apply suppression), printed after
+  // each planned turn -- to see when (and on how much of the log) the inference actually ran
+  if (process.env.TRACE_SYNC) {
+    await pages[0].evaluate(() => {
+      document.documentElement.setAttribute('data-showdex-hackmons-latency-trace', '');
+      window.__showdexSyncTrace = [];
+      document.addEventListener('showdex-hackmons-latency-trace', ({ detail }) => {
+        window.__showdexSyncTrace.push([Math.round(detail.time), detail.stage, detail.stepQueueLength ?? '', detail.eventCount ?? '', detail.directDamageCount ?? '']);
+      });
+    });
+  }
+
   if (scenario.suppressEstimateApply) {
     await installLatencyTrace(pages[0]);
     await pages[1].evaluate(() => document.documentElement.setAttribute('data-showdex-hackmons-suppress-estimate-apply', ''));
@@ -2309,11 +2330,30 @@ try {
       });
     }
 
+    await waitForBattleProgress(pages[0], battleIds[0], previousStepQueueLength).catch(() => null);
+    await waitForQueueEnd(pages[0], battleIds[0]);
+    // the queue-end sync, then React's render
+    await pages[0].waitForTimeout(1000);
+
     const snapshot = await snapshotBattle(pages[0], battleIds[0]);
     snapshots.push(snapshot);
 
     console.log(`After planned turn ${turnIndex + 1}:`);
     console.log(JSON.stringify(snapshot, null, 2));
+
+    if (process.env.TRACE_SYNC) {
+      console.log(`syncTrace after turn ${turnIndex + 1}: ${JSON.stringify(await pages[0].evaluate((id) => {
+        const battle = window.app?.rooms?.[id]?.battle;
+
+        return {
+          now: Math.round(performance.now()),
+          atQueueEnd: battle?.atQueueEnd,
+          stepQueueLength: battle?.stepQueue?.length,
+          currentStep: battle?.currentStep,
+          trace: window.__showdexSyncTrace.splice(0),
+        };
+      }, battleIds[0]))}`);
+    }
 
     if (!scenario.suppressEstimateApply && snapshot.estimateVisible && snapshot.estimateExcerpt && !appliedEstimates.has(snapshot.estimateExcerpt)) {
       const applied = await applyVisibleEstimate(pages[0]);
