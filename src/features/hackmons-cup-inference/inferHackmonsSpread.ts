@@ -10,6 +10,7 @@ import {
   PokemonBoosterAbilities,
   PokemonNatures,
   PokemonSpeedReductionItems,
+  PokemonSturdyAbilities,
   PokemonTypeAssociativeItems,
 } from '@showdex/consts/dex';
 import {
@@ -71,6 +72,10 @@ const CacheVersion = 'likelihood-fit-v26';
 // only re-searches the mon(s) whose events actually changed (see inferHackmonsSpread())
 const InferenceCache = new Map<string, HackmonsInferenceState>();
 const SpeedDependentMoves = new Set(['electroball', 'gyroball']);
+const AbilityIgnoringMoves = new Set([
+  'gmaxdrumsolo', 'gmaxfireball', 'gmaxhydrosnipe', 'lightthatburnsthesky', 'menacingmoonrazemaelstrom',
+  'moongeistbeam', 'photongeyser', 'searingsunrazesmash', 'sunsteelstrike',
+]);
 
 // perf audit remedy #4: rolls survive across syncs since an old event's roll doesn't change just because
 // a new event appended -- one store per `calcdexId`, each entry keyed by its event's interned context id.
@@ -250,6 +255,14 @@ const ModifierCatalog: HackmonsModifierClass[] = [
     multiplier: 0.5,
     representative: 'Multiscale',
     examples: ['Multiscale', 'Shadow Shield'],
+  },
+  {
+    id: 'ability-shadow-shield',
+    slot: 'ability',
+    scope: 'full-hp-taken',
+    multiplier: 0.5,
+    representative: 'Shadow Shield',
+    examples: ['Shadow Shield'],
   },
   {
     id: 'ability-thickfat-fireice-0.5',
@@ -849,6 +862,8 @@ const applyEventHp = (
     hp,
     maxhp: maxHp,
     dirtyHp,
+    // createSmogonPokemon substitutes Pressure when the live Multiscale/Shadow Shield toggle is off.
+    abilityToggled: PokemonSturdyAbilities.includes(pokemon.ability) ? hp === maxHp : pokemon.abilityToggled,
   };
 };
 
@@ -2076,7 +2091,7 @@ const damagePokemonSignature = (
   snapshotOverridden ? null : pokemon?.teraType,
   snapshotOverridden ? null : pokemon?.dirtyTeraType,
   pokemon?.ability,
-  pokemon?.abilityToggled,
+  hpOverridden && PokemonSturdyAbilities.includes(pokemon?.ability) ? null : pokemon?.abilityToggled,
   pokemon?.item,
   pokemon?.prevItem,
   spreadOverridden ? null : pokemon?.nature,
@@ -3853,6 +3868,23 @@ const searchModifierHypotheses = (
     modifierClassesForTrigger(state, trigger, pinnedSlots, contradictingEventIds)
       .forEach((modifier) => hypotheses.set(modifier.id, modifier));
   });
+
+  // Usually Multiscale represents both abilities. Only a hit that can bypass Multiscale
+  // can distinguish it from Shadow Shield, even if that hit was already in range.
+  if (hypotheses.has('ability-full-hp-taken-0.5') && detectGenFromFormat(state.format) >= 7 && events.some((event) => {
+    const context = phaseOneContexts.get(event.id);
+
+    if (context?.relation !== 'defender' || !event.maxHp || event.startHp !== event.maxHp) {
+      return false;
+    }
+
+    const ability = event.attackerSnapshot?.revealedAbility || context.attackerMatch?.pokemon?.ability;
+
+    return ['moldbreaker', 'teravolt', 'turboblaze'].includes(formatId(ability))
+      || AbilityIgnoringMoves.has(formatId(context.moveName));
+  })) {
+    hypotheses.set('ability-shadow-shield', modifierById('ability-shadow-shield'));
+  }
 
   // T2 (Group 3, scoped): scope-selection classes are screened/adopted through the SAME pipeline as
   // T1's global classes below -- A2's collateral check is what discriminates a correctly-scoped
