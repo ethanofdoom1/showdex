@@ -930,6 +930,22 @@ const itemSuppressed = (
   snapshot?: HackmonsInferencePokemonSnapshot,
 ): boolean => !!(field?.isMagicRoom || snapshot?.embargoed);
 
+const gasSuppressesAbility = (
+  field: HackmonsInferenceFieldSnapshot,
+  pokemonId: string,
+  pokemon: CalcdexPokemon,
+  snapshot?: HackmonsInferencePokemonSnapshot,
+): boolean => {
+  if (!field?.neutralizingGas || field.neutralizingGas === pokemonId || pokemon?.ability === 'Neutralizing Gas') {
+    return false;
+  }
+
+  const shield = formatId(pokemon?.item) === 'abilityshield'
+    || (!snapshot?.itemLost && snapshot?.heldItem === undefined && snapshot?.revealedItem === 'abilityshield');
+
+  return !shield || itemSuppressed(field, snapshot);
+};
+
 // the item held at the time of the event: one this very hit consumed (a resist berry, a Gem), else what a
 // later Trick/Switcheroo revealed it held then, else one the mon only lost later (Showdown keeps it as
 // prevItem), else whatever it holds now. No snapshot reads as the parser's default: nothing lost yet.
@@ -942,6 +958,7 @@ const applyEventItem = (
   }
 
   const eventItem = (snapshot?.consumedItem as ItemName)
+    || (!snapshot?.itemLost && snapshot?.revealedItem === 'abilityshield' && 'Ability Shield' as ItemName)
     || (!snapshot?.itemLost && !pokemon?.item && pokemon?.prevItem)
     || null;
 
@@ -1585,13 +1602,10 @@ const eventCalcBase = (
   // Analytic & Stakeout hinge on the turn, not the mon: the toggle comes from what the log shows for
   // this hit (the live toggle is whatever it is NOW)
   const attackerAbilityId = formatId(attackerSide.ability);
-  // a third mon's Neutralizing Gas (the calc handles the hit's own two)
-  const gasHolder = event.field?.neutralizingGas;
-  const suppressed = (pokemonId: string) => !!gasHolder && gasHolder !== pokemonId;
   const attackerWithFaints = applyEventFaintCount({
     ...attackerSide,
     ...(event.attackerSnapshot?.embargoed ? { item: '' as ItemName } : null),
-    ...(suppressed(event.attackerId) ? { ability: NoAbility } : null),
+    ...(gasSuppressesAbility(event.field, event.attackerId, attackerSide, event.attackerSnapshot) ? { ability: NoAbility } : null),
     ...(attackerAbilityId === 'analytic' ? { abilityToggled: !!event.attackerMovedLast } : null),
     ...(attackerAbilityId === 'stakeout' ? { abilityToggled: !!event.defenderSwitchedIn } : null),
   }, event.attackerFaintCount);
@@ -1602,7 +1616,7 @@ const eventCalcBase = (
     applyEventFaintCount({
       ...defenderSide,
       ...(event.defenderSnapshot?.embargoed ? { item: '' as ItemName } : null),
-      ...(suppressed(event.defenderId) ? { ability: NoAbility } : null),
+      ...(gasSuppressesAbility(event.field, event.defenderId, defenderSide, event.defenderSnapshot) ? { ability: NoAbility } : null),
     }, event.defenderFaintCount),
   );
   const allPlayers = ['p1', 'p2', 'p3', 'p4']
@@ -2074,12 +2088,14 @@ interface SpeedEventContext {
   otherRawSpe: number;
   otherItemSpeedMultiplier: number;
   otherPokemon: CalcdexPokemon;
+  otherAbilitySuppressed: boolean;
   // the candidate's own KNOWN Speed effects at the time: a revealed item it still held (Frisk, Trick,
   // Knock Off reveal a Scarf -- and pin the item slot, so no hypothesis would ever stand in for it)
   // and a revealed ability
   candidateItemSpeedMultiplier: number;
   candidateAtEvent: CalcdexPokemon | null;
   candidateAbilityConfirmed: boolean;
+  candidateAbilitySuppressed: boolean;
   gen: number;
 }
 
@@ -2404,6 +2420,11 @@ const eventMovePriority = (
   const pokemon = side === 'faster'
     ? findPokemonByLogName(state, event.attackerName, event.attackerKey, event.attackerId)?.pokemon
     : findPokemonByLogName(state, event.defenderName, event.defenderKey, event.defenderId)?.pokemon;
+  const id = side === 'faster' ? event.attackerId : event.defenderId;
+
+  if (event.field?.neutralizingGas && gasSuppressesAbility(event.field, id, applyEventItem(pokemon, snapshot), snapshot)) {
+    return { priority: basePriority, raisable: false };
+  }
 
   if (playerKey !== state.authPlayerKey && !snapshot?.abilityConfirmed) {
     return { priority: basePriority, raisable: true };
@@ -2436,9 +2457,13 @@ const movesLastInBracket = (
     ? findPokemonByLogName(state, event.attackerName, event.attackerKey, event.attackerId)?.pokemon
     : findPokemonByLogName(state, event.defenderName, event.defenderKey, event.defenderId)?.pokemon;
   const ours = playerKey === state.authPlayerKey;
-  const ability = ours || snapshot?.abilityConfirmed ? formatId(snapshot?.revealedAbility || pokemon?.ability) : null;
+  const atEvent = applyEventItem(pokemon, snapshot);
+  const id = side === 'faster' ? event.attackerId : event.defenderId;
+  const ability = (ours || snapshot?.abilityConfirmed) && !gasSuppressesAbility(event.field, id, atEvent, snapshot)
+    ? formatId(snapshot?.revealedAbility || pokemon?.ability)
+    : null;
   const heldItem = ours
-    ? applyEventItem(pokemon, snapshot)?.item
+    ? atEvent?.item
     : snapshot?.itemLost ? null : (
       snapshot?.heldItem === undefined ? snapshot?.revealedItem : snapshot.heldItem
     ) as ItemName;
@@ -2534,14 +2559,19 @@ const resolveSpeedEventContext = (
     : null;
   // serverStats are the battle's real numbers; spreadStats follow any spread edit made in the Calcdex
   const otherRawSpe = otherPokemon ? (otherPokemon.serverStats?.spe || otherPokemon.spreadStats?.spe || null) : null;
-  const otherItem = activeSpeedItem(otherPokemon?.item, otherPokemon?.ability, event.field, otherSnapshot, state.gen);
+  const otherId = relation === 'attacker' ? event.defenderId : event.attackerId;
+  const otherAbilitySuppressed = gasSuppressesAbility(event.field, otherId, otherPokemon, otherSnapshot);
+  const otherAbility = otherAbilitySuppressed ? NoAbility : otherPokemon?.ability;
+  const otherItem = activeSpeedItem(otherPokemon?.item, otherAbility, event.field, otherSnapshot, state.gen);
   const candidateSnapshot = relation === 'attacker' ? event.attackerSnapshot : event.defenderSnapshot;
   const candidateAtEvent = relation ? applyEventItem({
     ...candidatePokemon,
     dirtyItem: null,
     ...(candidateSnapshot?.revealedAbility ? { ability: candidateSnapshot.revealedAbility as AbilityName } : null),
   }, candidateSnapshot) : null;
-  const candidateAbility = candidateSnapshot?.abilityConfirmed ? candidateAtEvent?.ability : null;
+  const candidateId = relation === 'attacker' ? event.attackerId : event.defenderId;
+  const candidateAbilitySuppressed = gasSuppressesAbility(event.field, candidateId, candidateAtEvent, candidateSnapshot);
+  const candidateAbility = candidateSnapshot?.abilityConfirmed && !candidateAbilitySuppressed ? candidateAtEvent?.ability : null;
   const candidateItem = activeSpeedItem(candidateAtEvent?.item, candidateAbility, event.field, candidateSnapshot, state.gen);
 
   return {
@@ -2549,10 +2579,12 @@ const resolveSpeedEventContext = (
     samePriority,
     otherRawSpe,
     otherItemSpeedMultiplier: knownItemSpeedMultiplier(otherItem),
-    otherPokemon: otherPokemon && { ...otherPokemon, item: otherItem },
+    otherPokemon: otherPokemon && { ...otherPokemon, item: otherItem, ability: otherAbility },
+    otherAbilitySuppressed,
     candidateItemSpeedMultiplier: knownItemSpeedMultiplier(candidateItem),
     candidateAtEvent: candidateAtEvent && { ...candidateAtEvent, item: candidateItem },
     candidateAbilityConfirmed: !!candidateSnapshot?.abilityConfirmed,
+    candidateAbilitySuppressed,
     gen: state.gen,
   };
 };
@@ -2579,7 +2611,7 @@ const resolveOtherSpeed = (
   const otherBoosts = relation === 'attacker' ? event.defenderBoosts : event.attackerBoosts;
   const otherMultiplier = otherItemSpeedMultiplier
     * knownAbilitySpeedMultiplier(context.otherPokemon, event.field, otherStatus, otherSnapshot, context.gen)
-    * observedSpeedMultiplier(otherSnapshot)
+    * (context.otherAbilitySuppressed ? 1 : observedSpeedMultiplier(otherSnapshot))
     * (otherSide?.isTailwind ? 2 : 1);
 
   return applySpeedModifiers(otherRawSpe, otherBoosts, otherStatus, otherMultiplier, context.gen);
@@ -2600,9 +2632,11 @@ const resolveCandidateSpeed = (
   const candidateSide = relation === 'attacker' ? event.attackerSide : event.defenderSide;
   const candidateStatus = relation === 'attacker' ? event.attackerStatus : event.defenderStatus;
   // a hypothesized ability (a conditional Speed class's own condition, per pair), else a revealed one
-  const abilityHolder = modifierOverride?.ability
-    ? { ...context.candidateAtEvent, ability: modifierOverride.ability }
-    : context.candidateAbilityConfirmed ? context.candidateAtEvent : null;
+  const abilityHolder = context.candidateAbilitySuppressed ? null : (
+    modifierOverride?.ability
+      ? { ...context.candidateAtEvent, ability: modifierOverride.ability }
+      : context.candidateAbilityConfirmed ? context.candidateAtEvent : null
+  );
   const overrideItem = modifierOverride?.item && activeSpeedItem(
     modifierOverride.item,
     abilityHolder?.ability,
@@ -2610,10 +2644,10 @@ const resolveCandidateSpeed = (
     candidateSnapshot,
     context.gen,
   );
-  const candidateMultiplier = (modifierOverride?.speedMultiplier || 1)
+  const candidateMultiplier = (context.candidateAbilitySuppressed ? 1 : modifierOverride?.speedMultiplier || 1)
     * (modifierOverride?.item ? knownItemSpeedMultiplier(overrideItem) : context.candidateItemSpeedMultiplier)
     * (abilityHolder ? knownAbilitySpeedMultiplier(abilityHolder, event.field, candidateStatus, candidateSnapshot, context.gen) : 1)
-    * observedSpeedMultiplier(candidateSnapshot)
+    * (context.candidateAbilitySuppressed ? 1 : observedSpeedMultiplier(candidateSnapshot))
     * (candidateSide?.isTailwind ? 2 : 1);
   return relation === 'attacker'
     ? applySpeedModifiers(candidateRawSpe, event.attackerBoosts, event.attackerStatus, candidateMultiplier, context.gen)
@@ -4265,7 +4299,7 @@ const speedModifierClassesForTrigger = (
       const event = events.find((candidateEvent) => candidateEvent.id === id);
       const context = speedContexts.get(id);
 
-      return !!event && context?.relation === 'attacker' && knownAbilitySpeedMultiplier(
+      return !!event && context?.relation === 'attacker' && !context.candidateAbilitySuppressed && knownAbilitySpeedMultiplier(
         { ...context.candidateAtEvent, ability: modifier.representative as AbilityName },
         event.field,
         event.attackerStatus,

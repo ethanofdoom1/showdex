@@ -824,6 +824,20 @@ const processChunk = (
         return;
       }
 
+      if (type === '-block' && effectId(parts[3]) === 'abilityshield') {
+        const { id } = parsePokemonToken(parts[2]);
+
+        if (id) {
+          pokemonState.set(id, {
+            ...getPokemonSnapshot(pokemonState, id),
+            itemConfirmed: true,
+            revealedItem: 'abilityshield',
+          });
+        }
+
+        return;
+      }
+
       if (['switch', 'drag', 'replace'].includes(type)) {
         flushPendingDamageEvents();
 
