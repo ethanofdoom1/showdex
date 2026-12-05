@@ -264,6 +264,7 @@ const clonePokemonSnapshot = (
   abilityEpoch: snapshot?.abilityEpoch || undefined,
   revealedAbility: snapshot?.revealedAbility || undefined,
   flashFire: !!snapshot?.flashFire,
+  charged: snapshot?.charged || undefined,
   teraShell: snapshot?.teraShell || undefined,
   transformedInto: snapshot?.transformedInto || undefined,
 });
@@ -1089,16 +1090,21 @@ const processChunk = (
         }
       }
 
-      const volatile = ({ powertrick: 'powerTrick', embargo: 'embargoed' } as const)[effectId(parts[3])];
-
-      if ((type === '-start' || type === '-end') && volatile) {
+      if (type === '-start' || type === '-end') {
+        const volatile = ({
+          powertrick: 'powerTrick',
+          embargo: 'embargoed',
+          charge: 'charged',
+        } as const)[effectId(parts[3])];
         const pokemon = parsePokemonToken(parts[2]);
 
-        if (pokemon.id) {
+        if (volatile && pokemon.id) {
           pokemonState.set(pokemon.id, { ...clonePokemonSnapshot(pokemonState.get(pokemon.id)), [volatile]: type === '-start' });
         }
 
-        return;
+        if (volatile) {
+          return;
+        }
       }
 
       // Protosynthesis/Quark Drive log the stat they boost as `-start|X|quarkdrivespa`

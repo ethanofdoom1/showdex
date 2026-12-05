@@ -1843,6 +1843,7 @@ const evaluateCandidateEvent = (
         // models ONLY through this mod -- left out, all 3 hits calc at the dex BP of 20 for roughly
         // half the real damage, and every landed Triple Axel reads as an unreachable "too-high" outlier
         hitBasePowers: moveDefaults?.hitBasePowers?.length ? moveDefaults.hitBasePowers : null,
+        isCharged: !!event.attackerSnapshot?.charged,
         excludeHazardsDamage: true,
         excludeEotDamage: true,
       };

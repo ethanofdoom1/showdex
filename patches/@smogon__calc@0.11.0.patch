@@ -21270,7 +21270,7 @@ index 5d5ffce5a11e64256d4a17d43a0444d710750cd7..1aab51537bc68a5c129370e72f97ce35
  export declare function calculateAttackADV(gen: Generation, attacker: Pokemon, defender: Pokemon, move: Move, desc: RawDesc, isCritical?: boolean): number;
  export declare function calculateDefenseADV(gen: Generation, defender: Pokemon, move: Move, desc: RawDesc, isCritical?: boolean): number;
 diff --git a/dist/mechanics/gen3.js b/dist/mechanics/gen3.js
-index ea2a1345d3014e261e3bc950e922a454b2b7102e..b31843038b5ee9b2002ed186e57b0a25b12f8f91 100644
+index ea2a1345d3014e261e3bc950e922a454b2b7102e..7d0b4c6ddb53ae9140bbd30ab9b131d4f02975c7 100644
 --- a/dist/mechanics/gen3.js
 +++ b/dist/mechanics/gen3.js
 @@ -1,36 +1,12 @@
@@ -21510,7 +21510,7 @@ index ea2a1345d3014e261e3bc950e922a454b2b7102e..b31843038b5ee9b2002ed186e57b0a25
              bp = w >= 200 ? 120 : w >= 100 ? 100 : w >= 50 ? 80 : w >= 25 ? 60 : w >= 10 ? 40 : 20;
              desc.moveBP = bp;
              break;
-@@ -213,13 +200,18 @@ function calculateBasePowerADV(attacker, defender, move, desc, hit) {
+@@ -213,13 +200,21 @@ function calculateBasePowerADV(attacker, defender, move, desc, hit) {
              bp = 60;
              desc.moveName = 'Swift';
              break;
@@ -21529,11 +21529,14 @@ index ea2a1345d3014e261e3bc950e922a454b2b7102e..b31843038b5ee9b2002ed186e57b0a25
 +        // note: intentionally falling back to move.bp (& not bp)
 +        bp = (_b = mods.hitBasePowers[hit - 1]) !== null && _b !== void 0 ? _b : move.bp;
 +    }
++    if (mods?.isCharged && move.hasType('Electric')) {
++        bp *= 2;
++    }
 +    desc.moveBP = bp;
      return bp;
  }
  exports.calculateBasePowerADV = calculateBasePowerADV;
-@@ -232,20 +224,21 @@ function calculateBPModsADV(attacker, move, desc, basePower) {
+@@ -232,20 +227,21 @@ function calculateBPModsADV(attacker, move, desc, basePower) {
          basePower = Math.floor(basePower * 1.5);
          desc.attackerAbility = attacker.ability;
      }
@@ -21561,7 +21564,7 @@ index ea2a1345d3014e261e3bc950e922a454b2b7102e..b31843038b5ee9b2002ed186e57b0a25
          at = Math.floor(at * 1.1);
          desc.attackerItem = attacker.item;
      }
-@@ -274,7 +267,7 @@ function calculateAttackADV(gen, attacker, defender, move, desc, isCritical) {
+@@ -274,7 +270,7 @@ function calculateAttackADV(gen, attacker, defender, move, desc, isCritical) {
          at = Math.floor(at * 1.5);
          desc.attackerAbility = attacker.ability;
      }
@@ -21570,7 +21573,7 @@ index ea2a1345d3014e261e3bc950e922a454b2b7102e..b31843038b5ee9b2002ed186e57b0a25
      if (attackBoost > 0 || (!isCritical && attackBoost < 0)) {
          at = (0, util_1.getModifiedStat)(at, attackBoost);
          desc.attackBoost = attackBoost;
-@@ -282,12 +275,11 @@ function calculateAttackADV(gen, attacker, defender, move, desc, isCritical) {
+@@ -282,12 +278,11 @@ function calculateAttackADV(gen, attacker, defender, move, desc, isCritical) {
      return at;
  }
  exports.calculateAttackADV = calculateAttackADV;
@@ -21587,7 +21590,7 @@ index ea2a1345d3014e261e3bc950e922a454b2b7102e..b31843038b5ee9b2002ed186e57b0a25
      if (!isPhysical && defender.hasItem('Soul Dew') && defender.named('Latios', 'Latias')) {
          df = Math.floor(df * 1.5);
          desc.defenderItem = defender.item;
-@@ -304,7 +296,7 @@ function calculateDefenseADV(gen, defender, move, desc, isCritical) {
+@@ -304,7 +299,7 @@ function calculateDefenseADV(gen, defender, move, desc, isCritical) {
      if (move.named('Explosion', 'Self-Destruct')) {
          df = Math.floor(df / 2);
      }
@@ -21596,7 +21599,7 @@ index ea2a1345d3014e261e3bc950e922a454b2b7102e..b31843038b5ee9b2002ed186e57b0a25
      if (defenseBoost < 0 || (!isCritical && defenseBoost > 0)) {
          df = (0, util_1.getModifiedStat)(df, defenseBoost);
          desc.defenseBoost = defenseBoost;
-@@ -312,15 +304,14 @@ function calculateDefenseADV(gen, defender, move, desc, isCritical) {
+@@ -312,15 +307,14 @@ function calculateDefenseADV(gen, defender, move, desc, isCritical) {
      return df;
  }
  exports.calculateDefenseADV = calculateDefenseADV;
@@ -21615,7 +21618,7 @@ index ea2a1345d3014e261e3bc950e922a454b2b7102e..b31843038b5ee9b2002ed186e57b0a25
          if (isPhysical && field.defenderSide.isReflect) {
              baseDamage = Math.floor(baseDamage * screenMultiplier);
              desc.isReflect = true;
-@@ -365,7 +356,7 @@ function calculateFinalModsADV(baseDamage, attacker, move, field, desc, isCritic
+@@ -365,7 +359,7 @@ function calculateFinalModsADV(baseDamage, attacker, move, field, desc, isCritic
          baseDamage = Math.floor(baseDamage * 1.5);
          desc.isHelpingHand = true;
      }
@@ -21653,7 +21656,7 @@ index f795bbd65bb74b71d1f3e820888ab034e589a934..46d60dd0749ccddece1bf591d1285559
  export declare function calculateAttackDPP(gen: Generation, attacker: Pokemon, defender: Pokemon, move: Move, field: Field, desc: RawDesc, isCritical?: boolean): number;
  export declare function calculateDefenseDPP(gen: Generation, attacker: Pokemon, defender: Pokemon, move: Move, field: Field, desc: RawDesc, isCritical?: boolean): number;
 diff --git a/dist/mechanics/gen4.js b/dist/mechanics/gen4.js
-index 47b4cac852f04f59c1156477687d0f036c6470ce..80f4ae63d9cb6e4f0df676e4802da75b965df6c8 100644
+index 47b4cac852f04f59c1156477687d0f036c6470ce..df5c4264c0a736d276539a8fb1b4caca368dcda8 100644
 --- a/dist/mechanics/gen4.js
 +++ b/dist/mechanics/gen4.js
 @@ -1,37 +1,13 @@
@@ -22038,7 +22041,7 @@ index 47b4cac852f04f59c1156477687d0f036c6470ce..80f4ae63d9cb6e4f0df676e4802da75b
          case 'Weather Ball':
              basePower = move.bp * (field.weather ? 2 : 1);
              desc.moveBP = basePower;
-@@ -359,6 +372,11 @@ function calculateBasePowerDPP(gen, attacker, defender, move, field, desc, hit)
+@@ -359,6 +372,14 @@ function calculateBasePowerDPP(gen, attacker, defender, move, field, desc, hit)
          default:
              basePower = move.bp;
      }
@@ -22046,11 +22049,14 @@ index 47b4cac852f04f59c1156477687d0f036c6470ce..80f4ae63d9cb6e4f0df676e4802da75b
 +        // note: intentionally falling back to move.bp (& not basePower)
 +        basePower = (_b = mods.hitBasePowers[hit - 1]) !== null && _b !== void 0 ? _b : move.bp;
 +    }
++    if (mods?.isCharged && move.hasType('Electric')) {
++        basePower *= 2;
++    }
 +    desc.moveBP = basePower;
      return basePower;
  }
  exports.calculateBasePowerDPP = calculateBasePowerDPP;
-@@ -371,7 +389,7 @@ function calculateBPModsDPP(attacker, defender, move, field, desc, basePower) {
+@@ -371,7 +392,7 @@ function calculateBPModsDPP(attacker, defender, move, field, desc, basePower) {
          basePower = Math.floor(basePower * 1.5);
          desc.attackerAbility = attacker.ability;
      }
@@ -22059,7 +22065,7 @@ index 47b4cac852f04f59c1156477687d0f036c6470ce..80f4ae63d9cb6e4f0df676e4802da75b
      if ((attacker.hasItem('Muscle Band') && isPhysical) ||
          (attacker.hasItem('Wise Glasses') && !isPhysical)) {
          basePower = Math.floor(basePower * 1.1);
-@@ -386,7 +404,8 @@ function calculateBPModsDPP(attacker, defender, move, field, desc, basePower) {
+@@ -386,7 +407,8 @@ function calculateBPModsDPP(attacker, defender, move, field, desc, basePower) {
              move.hasType('Water', 'Dragon')) ||
          (attacker.hasItem('Griseous Orb') &&
              attacker.named('Giratina-Origin') &&
@@ -22069,7 +22075,7 @@ index 47b4cac852f04f59c1156477687d0f036c6470ce..80f4ae63d9cb6e4f0df676e4802da75b
          basePower = Math.floor(basePower * 1.2);
          desc.attackerItem = attacker.item;
      }
-@@ -423,20 +442,20 @@ function calculateBPModsDPP(attacker, defender, move, field, desc, basePower) {
+@@ -423,20 +445,20 @@ function calculateBPModsDPP(attacker, defender, move, field, desc, basePower) {
          }
          desc.attackerAbility = attacker.ability;
      }
@@ -22096,7 +22102,7 @@ index 47b4cac852f04f59c1156477687d0f036c6470ce..80f4ae63d9cb6e4f0df676e4802da75b
      if (defender.hasAbility('Unaware')) {
          desc.defenderAbility = defender.ability;
      }
-@@ -489,17 +508,16 @@ function calculateAttackDPP(gen, attacker, defender, move, field, desc, isCritic
+@@ -489,17 +511,16 @@ function calculateAttackDPP(gen, attacker, defender, move, field, desc, isCritic
      return attack;
  }
  exports.calculateAttackDPP = calculateAttackDPP;
@@ -22119,7 +22125,7 @@ index 47b4cac852f04f59c1156477687d0f036c6470ce..80f4ae63d9cb6e4f0df676e4802da75b
      if (attacker.hasAbility('Unaware')) {
          desc.attackerAbility = attacker.ability;
      }
-@@ -548,11 +566,10 @@ function calculateDefenseDPP(gen, attacker, defender, move, field, desc, isCriti
+@@ -548,11 +569,10 @@ function calculateDefenseDPP(gen, attacker, defender, move, field, desc, isCriti
      return defense;
  }
  exports.calculateDefenseDPP = calculateDefenseDPP;
@@ -22134,7 +22140,7 @@ index 47b4cac852f04f59c1156477687d0f036c6470ce..80f4ae63d9cb6e4f0df676e4802da75b
          if (isPhysical && field.defenderSide.isReflect) {
              baseDamage = Math.floor(baseDamage * screenMultiplier);
              desc.isReflect = true;
-@@ -599,7 +616,7 @@ function calculateFinalModsDPP(baseDamage, attacker, move, field, desc, isCritic
+@@ -599,7 +619,7 @@ function calculateFinalModsDPP(baseDamage, attacker, move, field, desc, isCritic
      return baseDamage;
  }
  function getSimpleModifiedStat(stat, mod) {
@@ -22177,7 +22183,7 @@ index bd7382fdd4502ddb19dc6cebc5e6a592d6bbf4f1..3d56736a815aea9395c772c7abd5e8e9
 -export declare function calculateDfModsBWXY(gen: Generation, defender: Pokemon, field: Field, desc: RawDesc, hitsPhysical?: boolean): number[];
 +export declare function calculateDfModsBWXY(gen: Generation, defender: Pokemon, field: Field, desc: RawDesc, hitsPhysical?: boolean): any[];
 diff --git a/dist/mechanics/gen56.js b/dist/mechanics/gen56.js
-index 42d75466d1532cf117ef1873931d160010484956..7407c50ab614e277ba8057b8bf5243461621032a 100644
+index 42d75466d1532cf117ef1873931d160010484956..b51c963844ae06de4af75c7e64c63e657d753a4e 100644
 --- a/dist/mechanics/gen56.js
 +++ b/dist/mechanics/gen56.js
 @@ -1,12 +1,14 @@
@@ -22310,7 +22316,7 @@ index 42d75466d1532cf117ef1873931d160010484956..7407c50ab614e277ba8057b8bf524346
 -    var basePower = calculateBasePowerBWXY(gen, attacker, defender, move, field, hasAteAbilityTypeChange, desc);
 +    // #endregion
 +    // #region Base Power
-+    const basePower = calculateBasePowerBWXY(gen, attacker, defender, move, field, hasAteAbilityTypeChange, desc);
++    const basePower = calculateBasePowerBWXY(gen, attacker, defender, move, field, hasAteAbilityTypeChange, desc, undefined, mods);
      if (basePower === 0) {
          return result;
      }
@@ -22352,7 +22358,8 @@ index 42d75466d1532cf117ef1873931d160010484956..7407c50ab614e277ba8057b8bf524346
 +        const child = attacker.clone();
          child.ability = 'Parental Bond (Child)';
          (0, util_2.checkMultihitBoost)(gen, child, defender, move, field, desc);
-         childDamage = calculateBWXY(gen, child, defender, move, field).damage;
+-        childDamage = calculateBWXY(gen, child, defender, move, field).damage;
++        childDamage = calculateBWXY(gen, child, defender, move, field, mods?.isCharged ? { isCharged: true } : undefined).damage;
          desc.attackerAbility = attacker.ability;
      }
 -    var damage = [];
@@ -22514,7 +22521,7 @@ index 42d75466d1532cf117ef1873931d160010484956..7407c50ab614e277ba8057b8bf524346
          case 'Crush Grip':
          case 'Wring Out':
              basePower = 100 * Math.floor((defender.curHP() * 4096) / defender.maxHP());
-@@ -404,32 +432,40 @@ function calculateBasePowerBWXY(gen, attacker, defender, move, field, hasAteAbil
+@@ -404,32 +432,43 @@ function calculateBasePowerBWXY(gen, attacker, defender, move, field, hasAteAbil
          default:
              basePower = move.bp;
      }
@@ -22526,6 +22533,9 @@ index 42d75466d1532cf117ef1873931d160010484956..7407c50ab614e277ba8057b8bf524346
      }
 -    var bpMods = calculateBPModsBWXY(gen, attacker, defender, move, field, desc, basePower, hasAteAbilityTypeChange, turnOrder, hit);
 +    const bpMods = calculateBPModsBWXY(gen, attacker, defender, move, field, desc, basePower, hasAteAbilityTypeChange, turnOrder, hit);
++    if (mods?.isCharged && move.hasType('Electric')) {
++        bpMods.unshift(8192);
++    }
      basePower = (0, util_2.OF16)(Math.max(1, (0, util_2.pokeRound)((basePower * (0, util_2.chainMods)(bpMods, 41, 2097152)) / 4096)));
 +    desc.moveBP = basePower;
      return basePower;
@@ -22560,7 +22570,7 @@ index 42d75466d1532cf117ef1873931d160010484956..7407c50ab614e277ba8057b8bf524346
      if ((attacker.hasAbility('Technician') && basePower <= 60) ||
          (attacker.hasAbility('Flare Boost') &&
              attacker.hasStatus('brn') && move.category === 'Special') ||
-@@ -438,7 +474,7 @@ function calculateBPModsBWXY(gen, attacker, defender, move, field, desc, basePow
+@@ -438,7 +477,7 @@ function calculateBPModsBWXY(gen, attacker, defender, move, field, desc, basePow
          bpMods.push(6144);
          desc.attackerAbility = attacker.ability;
      }
@@ -22569,7 +22579,7 @@ index 42d75466d1532cf117ef1873931d160010484956..7407c50ab614e277ba8057b8bf524346
          bpMods.push(5325);
          desc.attackerAbility = attacker.ability;
      }
-@@ -498,7 +534,7 @@ function calculateBPModsBWXY(gen, attacker, defender, move, field, desc, basePow
+@@ -498,7 +537,7 @@ function calculateBPModsBWXY(gen, attacker, defender, move, field, desc, basePow
          bpMods.push(4915);
          desc.attackerItem = attacker.item;
      }
@@ -22578,7 +22588,7 @@ index 42d75466d1532cf117ef1873931d160010484956..7407c50ab614e277ba8057b8bf524346
          bpMods.push(gen.num > 5 ? 5325 : 6144);
          desc.attackerItem = attacker.item;
      }
-@@ -522,7 +558,7 @@ function calculateBPModsBWXY(gen, attacker, defender, move, field, desc, basePow
+@@ -522,7 +561,7 @@ function calculateBPModsBWXY(gen, attacker, defender, move, field, desc, basePow
          desc.isHelpingHand = true;
      }
      if (hasAteAbilityTypeChange) {
@@ -22587,7 +22597,7 @@ index 42d75466d1532cf117ef1873931d160010484956..7407c50ab614e277ba8057b8bf524346
          desc.attackerAbility = attacker.ability;
      }
      else if ((attacker.hasAbility('Mega Launcher') && move.flags.pulse) ||
-@@ -534,15 +570,15 @@ function calculateBPModsBWXY(gen, attacker, defender, move, field, desc, basePow
+@@ -534,15 +573,15 @@ function calculateBPModsBWXY(gen, attacker, defender, move, field, desc, basePow
          bpMods.push(5325);
          desc.attackerAbility = attacker.ability;
      }
@@ -22612,7 +22622,7 @@ index 42d75466d1532cf117ef1873931d160010484956..7407c50ab614e277ba8057b8bf524346
      if (auraActive) {
          if (auraBreak) {
              bpMods.push(3072);
-@@ -557,6 +593,8 @@ function calculateBPModsBWXY(gen, attacker, defender, move, field, desc, basePow
+@@ -557,6 +596,8 @@ function calculateBPModsBWXY(gen, attacker, defender, move, field, desc, basePow
                  desc.defenderAbility = defender.ability;
          }
      }
@@ -22621,7 +22631,7 @@ index 42d75466d1532cf117ef1873931d160010484956..7407c50ab614e277ba8057b8bf524346
      if ((0, util_2.isGrounded)(attacker, field)) {
          if ((field.hasTerrain('Electric') && move.hasType('Electric')) ||
              (field.hasTerrain('Grassy') && move.hasType('Grass'))) {
-@@ -574,11 +612,10 @@ function calculateBPModsBWXY(gen, attacker, defender, move, field, desc, basePow
+@@ -574,11 +615,10 @@ function calculateBPModsBWXY(gen, attacker, defender, move, field, desc, basePow
      return bpMods;
  }
  exports.calculateBPModsBWXY = calculateBPModsBWXY;
@@ -22637,7 +22647,7 @@ index 42d75466d1532cf117ef1873931d160010484956..7407c50ab614e277ba8057b8bf524346
      desc.attackEVs =
          move.named('Foul Play')
              ? (0, util_2.getStatDescriptionText)(gen, defender, attackStat, field.defenderSide.isPowerTrick)
-@@ -598,17 +635,18 @@ function calculateAttackBWXY(gen, attacker, defender, move, field, desc, isCriti
+@@ -598,17 +638,18 @@ function calculateAttackBWXY(gen, attacker, defender, move, field, desc, isCriti
          attack = (0, util_2.getModifiedStat)(attackSource.rawStats[attackStat], attackSource.boosts[attackStat]);
          desc.attackBoost = attackSource.boosts[attackStat];
      }
@@ -22658,7 +22668,7 @@ index 42d75466d1532cf117ef1873931d160010484956..7407c50ab614e277ba8057b8bf524346
      if (defender.hasAbility('Thick Fat') && move.hasType('Fire', 'Ice')) {
          atMods.push(2048);
          desc.defenderAbility = defender.ability;
-@@ -676,16 +714,15 @@ function calculateAtModsBWXY(attacker, defender, move, field, desc) {
+@@ -676,16 +717,15 @@ function calculateAtModsBWXY(attacker, defender, move, field, desc) {
      return atMods;
  }
  exports.calculateAtModsBWXY = calculateAtModsBWXY;
@@ -22680,7 +22690,7 @@ index 42d75466d1532cf117ef1873931d160010484956..7407c50ab614e277ba8057b8bf524346
      if (boosts === 0 || (isCritical && boosts > 0) ||
          move.ignoreDefensive) {
          defense = defender.rawStats[defenseStat];
-@@ -698,19 +735,19 @@ function calculateDefenseBWXY(gen, attacker, defender, move, field, desc, isCrit
+@@ -698,19 +738,19 @@ function calculateDefenseBWXY(gen, attacker, defender, move, field, desc, isCrit
          defense = (0, util_2.getModifiedStat)(defender.rawStats[defenseStat], boosts);
          desc.defenseBoost = boosts;
      }
@@ -22704,7 +22714,7 @@ index 42d75466d1532cf117ef1873931d160010484956..7407c50ab614e277ba8057b8bf524346
      if (defender.hasAbility('Marvel Scale') && defender.status && hitsPhysical) {
          dfMods.push(6144);
          desc.defenderAbility = defender.ability;
-@@ -753,10 +790,13 @@ function calculateDfModsBWXY(gen, defender, field, desc, hitsPhysical) {
+@@ -753,10 +793,13 @@ function calculateDfModsBWXY(gen, defender, field, desc, hitsPhysical) {
      return dfMods;
  }
  exports.calculateDfModsBWXY = calculateDfModsBWXY;
@@ -22722,7 +22732,7 @@ index 42d75466d1532cf117ef1873931d160010484956..7407c50ab614e277ba8057b8bf524346
          ['allAdjacent', 'allAdjacentFoes'].includes(move.target);
      if (isSpread) {
          baseDamage = (0, util_2.pokeRound)((0, util_2.OF32)(baseDamage * 3072) / 4096);
-@@ -780,10 +820,8 @@ function calculateBaseDamageBWXY(gen, attacker, basePower, attack, defense, move
+@@ -780,10 +823,8 @@ function calculateBaseDamageBWXY(gen, attacker, basePower, attack, defense, move
      }
      return baseDamage;
  }
@@ -22735,7 +22745,7 @@ index 42d75466d1532cf117ef1873931d160010484956..7407c50ab614e277ba8057b8bf524346
      if (field.defenderSide.isReflect && move.category === 'Physical' && !isCritical) {
          finalMods.push(field.gameType !== 'Singles' ? (gen.num > 5 ? 2732 : 2703) : 2048);
          desc.isReflect = true;
-@@ -816,7 +854,7 @@ function calculateFinalModsBWXY(gen, attacker, defender, move, field, desc, isCr
+@@ -816,7 +857,7 @@ function calculateFinalModsBWXY(gen, attacker, defender, move, field, desc, isCr
          desc.defenderAbility = defender.ability;
      }
      if (attacker.hasItem('Metronome') && move.timesUsedWithMetronome >= 1) {
@@ -22783,7 +22793,7 @@ index 41c1acbad2c2870c446a6c0c01a924f31dc9f38a..26fc5bbd7ee65a57bb56941078cfac05
 +export declare function calculateFinalModsSMSSSV(_gen: Generation, // unused as of commit 7eceb6b on 2025/08/04
 +attacker: Pokemon, defender: Pokemon, move: Move, field: Field, desc: RawDesc, isCritical: boolean, typeEffectiveness: number, hitCount?: number): any[];
 diff --git a/dist/mechanics/gen789.js b/dist/mechanics/gen789.js
-index d2c9135ce9fea52c2047b3a9f7875d1468d771d5..2218760bd9b18d16ffbb87ac7ff6d06da073a179 100644
+index d2c9135ce9fea52c2047b3a9f7875d1468d771d5..813888d0ec0b3e8b4dcdeb4f77eef5200f28299e 100644
 --- a/dist/mechanics/gen789.js
 +++ b/dist/mechanics/gen789.js
 @@ -1,12 +1,14 @@
@@ -23184,7 +23194,8 @@ index d2c9135ce9fea52c2047b3a9f7875d1468d771d5..2218760bd9b18d16ffbb87ac7ff6d06d
 +        const child = attacker.clone();
          child.ability = 'Parental Bond (Child)';
          (0, util_2.checkMultihitBoost)(gen, child, defender, move, field, desc);
-         childDamage = calculateSMSSSV(gen, child, defender, move, field).damage;
+-        childDamage = calculateSMSSSV(gen, child, defender, move, field).damage;
++        childDamage = calculateSMSSSV(gen, child, defender, move, field, mods?.isCharged ? { isCharged: true } : undefined).damage;
          desc.attackerAbility = attacker.ability;
      }
 -    var damage = [];
@@ -23410,7 +23421,7 @@ index d2c9135ce9fea52c2047b3a9f7875d1468d771d5..2218760bd9b18d16ffbb87ac7ff6d06d
          case 'Crush Grip':
          case 'Wring Out':
              basePower = 100 * Math.floor((defender.curHP() * 4096) / defender.maxHP());
-@@ -694,13 +751,23 @@ function calculateBasePowerSMSSSV(gen, attacker, defender, move, field, hasAteAb
+@@ -694,13 +751,26 @@ function calculateBasePowerSMSSSV(gen, attacker, defender, move, field, hasAteAb
          default:
              basePower = move.bp;
      }
@@ -23423,8 +23434,6 @@ index d2c9135ce9fea52c2047b3a9f7875d1468d771d5..2218760bd9b18d16ffbb87ac7ff6d06d
      }
 -    if (move.named('Breakneck Blitz', 'Bloom Doom', 'Inferno Overdrive', 'Hydro Vortex', 'Gigavolt Havoc', 'Subzero Slammer', 'Supersonic Skystrike', 'Savage Spin-Out', 'Acid Downpour', 'Tectonic Rage', 'Continental Crush', 'All-Out Pummeling', 'Shattered Psyche', 'Never-Ending Nightmare', 'Devastating Drake', 'Black Hole Eclipse', 'Corkscrew Crash', 'Twinkle Tackle') || move.isMax) {
 -        desc.moveBP = move.bp;
--    }
--    var bpMods = calculateBPModsSMSSSV(gen, attacker, defender, move, field, desc, basePower, hasAteAbilityTypeChange, turnOrder, hit);
 +    // if (move.named( // we'll always include the desc.moveBP in case something's awry, so we'll be able to see it on Showdex's end
 +    //   'Breakneck Blitz', 'Bloom Doom', 'Inferno Overdrive', 'Hydro Vortex', 'Gigavolt Havoc',
 +    //   'Subzero Slammer', 'Supersonic Skystrike', 'Savage Spin-Out', 'Acid Downpour', 'Tectonic Rage',
@@ -23435,10 +23444,14 @@ index d2c9135ce9fea52c2047b3a9f7875d1468d771d5..2218760bd9b18d16ffbb87ac7ff6d06d
 +    //   desc.moveBP = move.bp;
 +    // }
 +    const bpMods = calculateBPModsSMSSSV(gen, attacker, defender, move, field, desc, basePower, hasAteAbilityTypeChange, turnOrder, hit);
++    if (mods?.isCharged && move.hasType('Electric')) {
++        bpMods.unshift(8192);
+     }
+-    var bpMods = calculateBPModsSMSSSV(gen, attacker, defender, move, field, desc, basePower, hasAteAbilityTypeChange, turnOrder, hit);
      basePower = (0, util_2.OF16)(Math.max(1, (0, util_2.pokeRound)((basePower * (0, util_2.chainMods)(bpMods, 41, 2097152)) / 4096)));
      if (attacker.teraType &&
          ((move.type === attacker.teraType && attacker.hasType(attacker.teraType)) ||
-@@ -712,16 +779,19 @@ function calculateBasePowerSMSSSV(gen, attacker, defender, move, field, hasAteAb
+@@ -712,16 +782,19 @@ function calculateBasePowerSMSSSV(gen, attacker, defender, move, field, hasAteAb
          basePower = 60;
          desc.moveBP = 60;
      }
@@ -23461,7 +23474,7 @@ index d2c9135ce9fea52c2047b3a9f7875d1468d771d5..2218760bd9b18d16ffbb87ac7ff6d06d
          (defender.name.includes('Giratina-Origin') && defenderItem.includes('Griseous')) ||
          (defender.name.includes('Arceus') && defenderItem.includes('Plate')) ||
          (defender.name.includes('Genesect') && defenderItem.includes('Drive')) ||
-@@ -735,11 +805,14 @@ function calculateBPModsSMSSSV(gen, attacker, defender, move, field, desc, baseP
+@@ -735,11 +808,14 @@ function calculateBPModsSMSSSV(gen, attacker, defender, move, field, desc, baseP
          (defender.name.includes('Ogerpon-Hearthflame') && defenderItem === 'Hearthflame Mask') ||
          (defender.name.includes('Ogerpon-Wellspring') && defenderItem === 'Wellspring Mask') ||
          (defender.named('Venomicon-Epilogue') && defenderItem === 'Vile Vial');
@@ -23477,7 +23490,7 @@ index d2c9135ce9fea52c2047b3a9f7875d1468d771d5..2218760bd9b18d16ffbb87ac7ff6d06d
      if (!resistedKnockOffDamage && hit > 1 && !defender.hasAbility('Sticky Hold')) {
          resistedKnockOffDamage = true;
      }
-@@ -768,13 +841,13 @@ function calculateBPModsSMSSSV(gen, attacker, defender, move, field, desc, baseP
+@@ -768,13 +844,13 @@ function calculateBPModsSMSSSV(gen, attacker, defender, move, field, desc, baseP
          desc.weather = field.weather;
      }
      else if (move.named('Collision Course', 'Electro Drift')) {
@@ -23496,7 +23509,7 @@ index d2c9135ce9fea52c2047b3a9f7875d1468d771d5..2218760bd9b18d16ffbb87ac7ff6d06d
          if (type1Effectiveness * type2Effectiveness >= 2) {
              bpMods.push(5461);
              desc.moveBP = basePower * (5461 / 4096);
-@@ -784,7 +857,8 @@ function calculateBPModsSMSSSV(gen, attacker, defender, move, field, desc, baseP
+@@ -784,7 +860,8 @@ function calculateBPModsSMSSSV(gen, attacker, defender, move, field, desc, baseP
          bpMods.push(6144);
          desc.isHelpingHand = true;
      }
@@ -23506,7 +23519,7 @@ index d2c9135ce9fea52c2047b3a9f7875d1468d771d5..2218760bd9b18d16ffbb87ac7ff6d06d
      if ((0, util_2.isGrounded)(attacker, field)) {
          if ((field.hasTerrain('Electric') && move.hasType('Electric')) ||
              (field.hasTerrain('Grassy') && move.hasType('Grass')) ||
-@@ -800,6 +874,8 @@ function calculateBPModsSMSSSV(gen, attacker, defender, move, field, desc, baseP
+@@ -800,6 +877,8 @@ function calculateBPModsSMSSSV(gen, attacker, defender, move, field, desc, baseP
              desc.terrain = field.terrain;
          }
      }
@@ -23515,7 +23528,7 @@ index d2c9135ce9fea52c2047b3a9f7875d1468d771d5..2218760bd9b18d16ffbb87ac7ff6d06d
      if ((attacker.hasAbility('Technician') && basePower <= 60) ||
          (attacker.hasAbility('Flare Boost') &&
              attacker.hasStatus('brn') && move.category === 'Special') ||
-@@ -812,15 +888,15 @@ function calculateBPModsSMSSSV(gen, attacker, defender, move, field, desc, baseP
+@@ -812,15 +891,15 @@ function calculateBPModsSMSSSV(gen, attacker, defender, move, field, desc, baseP
          bpMods.push(6144);
          desc.attackerAbility = attacker.ability;
      }
@@ -23540,7 +23553,7 @@ index d2c9135ce9fea52c2047b3a9f7875d1468d771d5..2218760bd9b18d16ffbb87ac7ff6d06d
      if (auraActive) {
          if (auraBreak) {
              bpMods.push(3072);
-@@ -835,12 +911,13 @@ function calculateBPModsSMSSSV(gen, attacker, defender, move, field, desc, baseP
+@@ -835,12 +914,13 @@ function calculateBPModsSMSSSV(gen, attacker, defender, move, field, desc, baseP
                  desc.defenderAbility = defender.ability;
          }
      }
@@ -23555,7 +23568,7 @@ index d2c9135ce9fea52c2047b3a9f7875d1468d771d5..2218760bd9b18d16ffbb87ac7ff6d06d
          (attacker.hasAbility('Tough Claws') && move.flags.contact) ||
          (attacker.hasAbility('Punk Rock') && move.flags.sound)) {
          bpMods.push(5325);
-@@ -865,6 +942,8 @@ function calculateBPModsSMSSSV(gen, attacker, defender, move, field, desc, baseP
+@@ -865,6 +945,8 @@ function calculateBPModsSMSSSV(gen, attacker, defender, move, field, desc, baseP
          }
          desc.attackerAbility = attacker.ability;
      }
@@ -23564,7 +23577,7 @@ index d2c9135ce9fea52c2047b3a9f7875d1468d771d5..2218760bd9b18d16ffbb87ac7ff6d06d
      if (!move.isMax && hasAteAbilityTypeChange) {
          bpMods.push(4915);
      }
-@@ -882,12 +961,13 @@ function calculateBPModsSMSSSV(gen, attacker, defender, move, field, desc, baseP
+@@ -882,12 +964,13 @@ function calculateBPModsSMSSSV(gen, attacker, defender, move, field, desc, baseP
          desc.defenderAbility = defender.ability;
      }
      if (attacker.hasAbility('Supreme Overlord') && attacker.alliesFainted) {
@@ -23580,7 +23593,7 @@ index d2c9135ce9fea52c2047b3a9f7875d1468d771d5..2218760bd9b18d16ffbb87ac7ff6d06d
          bpMods.push(5325);
          desc.attackerItem = attacker.item;
      }
-@@ -925,13 +1005,13 @@ function calculateBPModsSMSSSV(gen, attacker, defender, move, field, desc, baseP
+@@ -925,13 +1008,13 @@ function calculateBPModsSMSSSV(gen, attacker, defender, move, field, desc, baseP
      return bpMods;
  }
  exports.calculateBPModsSMSSSV = calculateBPModsSMSSSV;
@@ -23600,7 +23613,7 @@ index d2c9135ce9fea52c2047b3a9f7875d1468d771d5..2218760bd9b18d16ffbb87ac7ff6d06d
      desc.attackEVs =
          move.named('Foul Play')
              ? (0, util_2.getStatDescriptionText)(gen, attackSource, attackStat, field.defenderSide.isPowerTrick)
-@@ -941,7 +1021,7 @@ function calculateAttackSMSSSV(gen, attacker, defender, move, field, desc, isCri
+@@ -941,7 +1024,7 @@ function calculateAttackSMSSSV(gen, attacker, defender, move, field, desc, isCri
              desc.isPowerTrickAttacker = true;
          }
      }
@@ -23609,7 +23622,7 @@ index d2c9135ce9fea52c2047b3a9f7875d1468d771d5..2218760bd9b18d16ffbb87ac7ff6d06d
      if (boosts === 0 || (isCritical && boosts < 0)) {
          attack = attackSource.rawStats[attackStat];
      }
-@@ -953,17 +1033,19 @@ function calculateAttackSMSSSV(gen, attacker, defender, move, field, desc, isCri
+@@ -953,17 +1036,19 @@ function calculateAttackSMSSSV(gen, attacker, defender, move, field, desc, isCri
          attack = (0, util_2.getModifiedStat)(attackSource.rawStats[attackStat], boosts);
          desc.attackBoost = boosts;
      }
@@ -23631,7 +23644,7 @@ index d2c9135ce9fea52c2047b3a9f7875d1468d771d5..2218760bd9b18d16ffbb87ac7ff6d06d
      if ((attacker.hasAbility('Slow Start') && attacker.abilityOn &&
          (move.category === 'Physical' || (move.category === 'Special' && move.isZ))) ||
          (attacker.hasAbility('Defeatist') && attacker.curHP() <= attacker.maxHP() / 2)) {
-@@ -981,7 +1063,9 @@ function calculateAtModsSMSSSV(gen, attacker, defender, move, field, desc) {
+@@ -981,7 +1066,9 @@ function calculateAtModsSMSSSV(gen, attacker, defender, move, field, desc) {
          desc.attackerAbility = attacker.ability;
          desc.weather = field.weather;
      }
@@ -23642,7 +23655,7 @@ index d2c9135ce9fea52c2047b3a9f7875d1468d771d5..2218760bd9b18d16ffbb87ac7ff6d06d
          !attacker.isDynamaxed)) {
          atMods.push(6144);
          desc.attackerAbility = attacker.ability;
-@@ -1002,7 +1086,8 @@ function calculateAtModsSMSSSV(gen, attacker, defender, move, field, desc) {
+@@ -1002,7 +1089,8 @@ function calculateAtModsSMSSSV(gen, attacker, defender, move, field, desc) {
      }
      else if ((attacker.hasAbility('Steelworker') && move.hasType('Steel')) ||
          (attacker.hasAbility('Dragon\'s Maw') && move.hasType('Dragon')) ||
@@ -23652,7 +23665,7 @@ index d2c9135ce9fea52c2047b3a9f7875d1468d771d5..2218760bd9b18d16ffbb87ac7ff6d06d
          atMods.push(6144);
          desc.attackerAbility = attacker.ability;
      }
-@@ -1042,9 +1127,10 @@ function calculateAtModsSMSSSV(gen, attacker, defender, move, field, desc) {
+@@ -1042,9 +1130,10 @@ function calculateAtModsSMSSSV(gen, attacker, defender, move, field, desc) {
          atMods.push(2048);
          desc.defenderAbility = defender.ability;
      }
@@ -23665,7 +23678,7 @@ index d2c9135ce9fea52c2047b3a9f7875d1468d771d5..2218760bd9b18d16ffbb87ac7ff6d06d
          !attacker.hasAbility('Vessel of Ruin');
      if ((isTabletsOfRuinActive && move.category === 'Physical') ||
          (isVesselOfRuinActive && move.category === 'Special')) {
-@@ -1079,6 +1165,7 @@ function calculateAtModsSMSSSV(gen, attacker, defender, move, field, desc) {
+@@ -1079,6 +1168,7 @@ function calculateAtModsSMSSSV(gen, attacker, defender, move, field, desc) {
          (attacker.hasItem('Light Ball') && attacker.name.includes('Pikachu') && !move.isZ)) {
          atMods.push(8192);
          desc.attackerItem = attacker.item;
@@ -23673,7 +23686,7 @@ index d2c9135ce9fea52c2047b3a9f7875d1468d771d5..2218760bd9b18d16ffbb87ac7ff6d06d
      }
      else if (!move.isZ && !move.isMax &&
          ((attacker.hasItem('Choice Band') && move.category === 'Physical') ||
-@@ -1089,16 +1176,16 @@ function calculateAtModsSMSSSV(gen, attacker, defender, move, field, desc) {
+@@ -1089,16 +1179,16 @@ function calculateAtModsSMSSSV(gen, attacker, defender, move, field, desc) {
      return atMods;
  }
  exports.calculateAtModsSMSSSV = calculateAtModsSMSSSV;
@@ -23696,7 +23709,7 @@ index d2c9135ce9fea52c2047b3a9f7875d1468d771d5..2218760bd9b18d16ffbb87ac7ff6d06d
      if (boosts === 0 ||
          (isCritical && boosts > 0) ||
          move.ignoreDefensive) {
-@@ -1112,6 +1199,7 @@ function calculateDefenseSMSSSV(gen, attacker, defender, move, field, desc, isCr
+@@ -1112,6 +1202,7 @@ function calculateDefenseSMSSSV(gen, attacker, defender, move, field, desc, isCr
          defense = (0, util_2.getModifiedStat)(defender.rawStats[defenseStat], boosts);
          desc.defenseBoost = boosts;
      }
@@ -23704,7 +23717,7 @@ index d2c9135ce9fea52c2047b3a9f7875d1468d771d5..2218760bd9b18d16ffbb87ac7ff6d06d
      if (field.hasWeather('Sand') && defender.hasType('Rock') && !hitsPhysical) {
          defense = (0, util_2.pokeRound)((defense * 3) / 2);
          desc.weather = field.weather;
-@@ -1120,15 +1208,15 @@ function calculateDefenseSMSSSV(gen, attacker, defender, move, field, desc, isCr
+@@ -1120,15 +1211,15 @@ function calculateDefenseSMSSSV(gen, attacker, defender, move, field, desc, isCr
          defense = (0, util_2.pokeRound)((defense * 3) / 2);
          desc.weather = field.weather;
      }
@@ -23725,7 +23738,7 @@ index d2c9135ce9fea52c2047b3a9f7875d1468d771d5..2218760bd9b18d16ffbb87ac7ff6d06d
      if (defender.hasAbility('Marvel Scale') && defender.status && hitsPhysical) {
          dfMods.push(6144);
          desc.defenderAbility = defender.ability;
-@@ -1158,9 +1246,10 @@ function calculateDfModsSMSSSV(gen, attacker, defender, move, field, desc, isCri
+@@ -1158,9 +1249,10 @@ function calculateDfModsSMSSSV(gen, attacker, defender, move, field, desc, isCri
          dfMods.push(8192);
          desc.defenderAbility = defender.ability;
      }
@@ -23738,7 +23751,7 @@ index d2c9135ce9fea52c2047b3a9f7875d1468d771d5..2218760bd9b18d16ffbb87ac7ff6d06d
          !defender.hasAbility('Beads of Ruin');
      if ((isSwordOfRuinActive && hitsPhysical) ||
          (isBeadsOfRuinActive && !hitsPhysical)) {
-@@ -1193,10 +1282,15 @@ function calculateDfModsSMSSSV(gen, attacker, defender, move, field, desc, isCri
+@@ -1193,10 +1285,15 @@ function calculateDfModsSMSSSV(gen, attacker, defender, move, field, desc, isCri
      return dfMods;
  }
  exports.calculateDfModsSMSSSV = calculateDfModsSMSSSV;
@@ -23758,7 +23771,7 @@ index d2c9135ce9fea52c2047b3a9f7875d1468d771d5..2218760bd9b18d16ffbb87ac7ff6d06d
          ['allAdjacent', 'allAdjacentFoes'].includes(move.target);
      if (isSpread) {
          baseDamage = (0, util_2.pokeRound)((0, util_2.OF32)(baseDamage * 3072) / 4096);
-@@ -1204,20 +1298,23 @@ function calculateBaseDamageSMSSSV(gen, attacker, defender, basePower, attack, d
+@@ -1204,20 +1301,23 @@ function calculateBaseDamageSMSSSV(gen, attacker, defender, basePower, attack, d
      if (attacker.hasAbility('Parental Bond (Child)')) {
          baseDamage = (0, util_2.pokeRound)((0, util_2.OF32)(baseDamage * 1024) / 4096);
      }
@@ -23789,7 +23802,7 @@ index d2c9135ce9fea52c2047b3a9f7875d1468d771d5..2218760bd9b18d16ffbb87ac7ff6d06d
          }
      }
      if (isCritical) {
-@@ -1226,17 +1323,18 @@ function calculateBaseDamageSMSSSV(gen, attacker, defender, basePower, attack, d
+@@ -1226,17 +1326,18 @@ function calculateBaseDamageSMSSSV(gen, attacker, defender, basePower, attack, d
      }
      return baseDamage;
  }
@@ -23812,7 +23825,7 @@ index d2c9135ce9fea52c2047b3a9f7875d1468d771d5..2218760bd9b18d16ffbb87ac7ff6d06d
          finalMods.push(field.gameType !== 'Singles' ? 2732 : 2048);
          desc.isLightScreen = true;
      }
-@@ -1297,7 +1395,7 @@ function calculateFinalModsSMSSSV(gen, attacker, defender, move, field, desc, is
+@@ -1297,7 +1398,7 @@ function calculateFinalModsSMSSSV(gen, attacker, defender, move, field, desc, is
          desc.attackerItem = attacker.item;
      }
      else if (attacker.hasItem('Metronome') && move.timesUsedWithMetronome >= 1) {
@@ -25360,10 +25373,10 @@ index c8fda2f2b3a67916842314a4c3d1e12171c898d6..58e2d05ee56992d5ed11565e47d92da4
 \ No newline at end of file
 diff --git a/dist/showdex.d.ts b/dist/showdex.d.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..af8cb9dc5f05b0af65f1ac3ae165df324be1133a
+index 0000000000000000000000000000000000000000..1b56c49fea90f5a55a46c1e1ee69d95eb2cb6c1b
 --- /dev/null
 +++ b/dist/showdex.d.ts
-@@ -0,0 +1,98 @@
+@@ -0,0 +1,101 @@
 +/**
 + * @file `showdex.ts` - Anything used to implement `@smogon/calc` mods for Showdex.
 + * @author Keith Choison <keith@tize.io>
@@ -25436,6 +25449,9 @@ index 0000000000000000000000000000000000000000..af8cb9dc5f05b0af65f1ac3ae165df32
 +     * @see https://github.com/smogon/damage-calc/commit/718d832eb5d5101e15587d709e7a26a3588a8edd
 +     */
 +    hitBasePowers?: number[];
++
++    /** Whether Charge doubles the power of this Electric attack. */
++    isCharged?: boolean;
 +    /**
 +     * Whether damage from stage hazards (e.g., *Stealth Rock*) should be excluded from the NHKO chance.
 +     *
@@ -39716,7 +39732,7 @@ index 77234ef760df9d23b4e526277cd7a3349cd62cfd..50f0fdd6faaae5ce9a8254cfc0781bf4
      if (gen.num === 2) { // in gen 2 damage is always rounded up to 1. TODO ADD TESTS
        damage[i - 217] = Math.max(1, Math.floor((baseDamage * i) / 255));
 diff --git a/src/mechanics/gen3.ts b/src/mechanics/gen3.ts
-index 17522d1aff7f920b98e87e13cb01ac93a188053f..5ea298473000a30dbdbb52bc710c12e667a9b9ab 100644
+index 17522d1aff7f920b98e87e13cb01ac93a188053f..3f2899929cc56dc76844adbd29f3e4b13f614ac4 100644
 --- a/src/mechanics/gen3.ts
 +++ b/src/mechanics/gen3.ts
 @@ -1,3 +1,4 @@
@@ -39822,7 +39838,7 @@ index 17522d1aff7f920b98e87e13cb01ac93a188053f..5ea298473000a30dbdbb52bc710c12e6
  ) {
    let bp = move.bp;
    switch (move.name) {
-@@ -244,13 +258,18 @@ export function calculateBasePowerADV(
+@@ -244,13 +258,21 @@ export function calculateBasePowerADV(
      bp = 60;
      desc.moveName = 'Swift';
      break;
@@ -39841,11 +39857,14 @@ index 17522d1aff7f920b98e87e13cb01ac93a188053f..5ea298473000a30dbdbb52bc710c12e6
 +    // note: intentionally falling back to move.bp (& not bp)
 +    bp = mods.hitBasePowers[hit - 1] ?? move.bp;
 +  }
++  if (mods?.isCharged && move.hasType('Electric')) {
++    bp *= 2;
++  }
 +  desc.moveBP = bp;
    return bp;
  }
  
-@@ -269,6 +288,7 @@ export function calculateBPModsADV(
+@@ -269,6 +291,7 @@ export function calculateBPModsADV(
      basePower = Math.floor(basePower * 1.5);
      desc.attackerAbility = attacker.ability;
    }
@@ -39853,7 +39872,7 @@ index 17522d1aff7f920b98e87e13cb01ac93a188053f..5ea298473000a30dbdbb52bc710c12e6
    return basePower;
  }
  
-@@ -281,7 +301,7 @@ export function calculateAttackADV(
+@@ -281,7 +304,7 @@ export function calculateAttackADV(
    isCritical = false
  ) {
    const isPhysical = move.category === 'Physical';
@@ -39862,7 +39881,7 @@ index 17522d1aff7f920b98e87e13cb01ac93a188053f..5ea298473000a30dbdbb52bc710c12e6
    desc.attackEVs = getStatDescriptionText(gen, attacker, attackStat);
  
    let at = attacker.rawStats[attackStat];
-@@ -291,7 +311,8 @@ export function calculateAttackADV(
+@@ -291,7 +314,8 @@ export function calculateAttackADV(
      desc.attackerAbility = attacker.ability;
    }
  
@@ -39872,7 +39891,7 @@ index 17522d1aff7f920b98e87e13cb01ac93a188053f..5ea298473000a30dbdbb52bc710c12e6
      at = Math.floor(at * 1.1);
      desc.attackerItem = attacker.item;
    } else if (attacker.hasItem('Sea Incense') && move.hasType('Water')) {
-@@ -341,7 +362,7 @@ export function calculateDefenseADV(
+@@ -341,7 +365,7 @@ export function calculateDefenseADV(
    isCritical = false
  ) {
    const isPhysical = move.category === 'Physical';
@@ -39882,7 +39901,7 @@ index 17522d1aff7f920b98e87e13cb01ac93a188053f..5ea298473000a30dbdbb52bc710c12e6
  
    let df = defender.rawStats[defenseStat];
 diff --git a/src/mechanics/gen4.ts b/src/mechanics/gen4.ts
-index 219c77602e4a0706af38db5b8116b175d1f72439..e026e44aea4c0ce2b3b5c098844b32fce9251f8d 100644
+index 219c77602e4a0706af38db5b8116b175d1f72439..1518eb83b7177573d4aab9a75dbb88b131f23256 100644
 --- a/src/mechanics/gen4.ts
 +++ b/src/mechanics/gen4.ts
 @@ -1,3 +1,4 @@
@@ -40031,7 +40050,7 @@ index 219c77602e4a0706af38db5b8116b175d1f72439..e026e44aea4c0ce2b3b5c098844b32fc
    case 'Weather Ball':
      basePower = move.bp * (field.weather ? 2 : 1);
      desc.moveBP = basePower;
-@@ -431,6 +458,11 @@ export function calculateBasePowerDPP(
+@@ -431,6 +458,14 @@ export function calculateBasePowerDPP(
    default:
      basePower = move.bp;
    }
@@ -40039,11 +40058,14 @@ index 219c77602e4a0706af38db5b8116b175d1f72439..e026e44aea4c0ce2b3b5c098844b32fc
 +    // note: intentionally falling back to move.bp (& not basePower)
 +    basePower = mods.hitBasePowers[hit - 1] ?? move.bp;
 +  }
++  if (mods?.isCharged && move.hasType('Electric')) {
++    basePower *= 2;
++  }
 +  desc.moveBP = basePower;
    return basePower;
  }
  
-@@ -466,7 +498,8 @@ export function calculateBPModsDPP(
+@@ -466,7 +501,8 @@ export function calculateBPModsDPP(
       move.hasType('Water', 'Dragon')) ||
      (attacker.hasItem('Griseous Orb') &&
       attacker.named('Giratina-Origin') &&
@@ -40053,7 +40075,7 @@ index 219c77602e4a0706af38db5b8116b175d1f72439..e026e44aea4c0ce2b3b5c098844b32fc
    ) {
      basePower = Math.floor(basePower * 1.2);
      desc.attackerItem = attacker.item;
-@@ -505,7 +538,7 @@ export function calculateBPModsDPP(
+@@ -505,7 +541,7 @@ export function calculateBPModsDPP(
      }
      desc.attackerAbility = attacker.ability;
    }
@@ -40062,7 +40084,7 @@ index 219c77602e4a0706af38db5b8116b175d1f72439..e026e44aea4c0ce2b3b5c098844b32fc
    return basePower;
  }
  
-@@ -519,7 +552,7 @@ export function calculateAttackDPP(
+@@ -519,7 +555,7 @@ export function calculateAttackDPP(
    isCritical = false
  ) {
    const isPhysical = move.category === 'Physical';
@@ -40071,7 +40093,7 @@ index 219c77602e4a0706af38db5b8116b175d1f72439..e026e44aea4c0ce2b3b5c098844b32fc
    desc.attackEVs =
      getStatDescriptionText(gen, attacker, attackStat, field.attackerSide.isPowerTrick);
    if (field.attackerSide.isPowerTrick && isPhysical) {
-@@ -592,7 +625,7 @@ export function calculateDefenseDPP(
+@@ -592,7 +628,7 @@ export function calculateDefenseDPP(
    isCritical = false
  ) {
    const isPhysical = move.category === 'Physical';
@@ -40081,7 +40103,7 @@ index 219c77602e4a0706af38db5b8116b175d1f72439..e026e44aea4c0ce2b3b5c098844b32fc
      getStatDescriptionText(gen, defender, defenseStat, field.defenderSide.isPowerTrick);
    let defense = defender.rawStats[defenseStat];
 diff --git a/src/mechanics/gen56.ts b/src/mechanics/gen56.ts
-index 10892b94f86f7c4c0382df7ae35fd9a84b6985b1..87b3a5e21f87a9e448745ed9837f666a08d4ec82 100644
+index 10892b94f86f7c4c0382df7ae35fd9a84b6985b1..56a9b7b448a2824086f2efe005c34897eae64f4a 100644
 --- a/src/mechanics/gen56.ts
 +++ b/src/mechanics/gen56.ts
 @@ -1,3 +1,4 @@
@@ -40120,7 +40142,18 @@ index 10892b94f86f7c4c0382df7ae35fd9a84b6985b1..87b3a5e21f87a9e448745ed9837f666a
      return result;
    }
  
-@@ -324,7 +326,8 @@ export function calculateBWXY(
+@@ -294,7 +296,9 @@ export function calculateBWXY(
+     move,
+     field,
+     hasAteAbilityTypeChange,
+-    desc
++    desc,
++    undefined,
++    mods,
+   );
+   if (basePower === 0) {
+     return result;
+@@ -324,7 +328,8 @@ export function calculateBWXY(
      move,
      field,
      desc,
@@ -40130,7 +40163,19 @@ index 10892b94f86f7c4c0382df7ae35fd9a84b6985b1..87b3a5e21f87a9e448745ed9837f666a
    );
  
    // the random factor is applied between the crit mod and the stab mod, so don't apply anything
-@@ -385,6 +388,7 @@ export function calculateBWXY(
+@@ -358,7 +363,10 @@ export function calculateBWXY(
+     const child = attacker.clone();
+     child.ability = 'Parental Bond (Child)' as AbilityName;
+     checkMultihitBoost(gen, child, defender, move, field, desc);
+-    childDamage = calculateBWXY(gen, child, defender, move, field).damage as number[];
++    childDamage = calculateBWXY(
++      gen, child, defender, move, field,
++      mods?.isCharged ? { isCharged: true } : undefined
++    ).damage as number[];
+     desc.attackerAbility = attacker.ability;
+   }
+
+@@ -385,6 +393,7 @@ export function calculateBWXY(
        numAttacks = move.hits;
      }
      let usedItems = [false, false];
@@ -40138,7 +40183,7 @@ index 10892b94f86f7c4c0382df7ae35fd9a84b6985b1..87b3a5e21f87a9e448745ed9837f666a
      for (let times = 1; times < numAttacks; times++) {
        usedItems = checkMultihitBoost(gen, attacker, defender, move,
          field, desc, usedItems[0], usedItems[1]);
-@@ -407,9 +411,15 @@ export function calculateBWXY(
+@@ -407,9 +416,15 @@ export function calculateBWXY(
          move,
          field,
          hasAteAbilityTypeChange,
@@ -40156,7 +40201,7 @@ index 10892b94f86f7c4c0382df7ae35fd9a84b6985b1..87b3a5e21f87a9e448745ed9837f666a
        const newFinalMods = calculateFinalModsBWXY(
          gen,
          attacker,
-@@ -423,7 +433,7 @@ export function calculateBWXY(
+@@ -423,7 +438,7 @@ export function calculateBWXY(
        );
        const newFinalMod = chainMods(newFinalMods, 41, 131072);
  
@@ -40165,7 +40210,7 @@ index 10892b94f86f7c4c0382df7ae35fd9a84b6985b1..87b3a5e21f87a9e448745ed9837f666a
        for (let i = 0; i < 16; i++) {
          const newFinalDamage = getFinalDamage(
            newBaseDamage,
-@@ -436,8 +446,12 @@ export function calculateBWXY(
+@@ -436,8 +451,12 @@ export function calculateBWXY(
          damageArray[i] = newFinalDamage;
        }
        damageMatrix[times] = damageArray;
@@ -40178,7 +40223,7 @@ index 10892b94f86f7c4c0382df7ae35fd9a84b6985b1..87b3a5e21f87a9e448745ed9837f666a
      desc.defenseBoost = origDefBoost;
      desc.attackBoost = origAtkBoost;
    }
-@@ -456,6 +470,7 @@ export function calculateBasePowerBWXY(
+@@ -456,6 +475,7 @@ export function calculateBasePowerBWXY(
    hasAteAbilityTypeChange: boolean,
    desc: RawDesc,
    hit = 1,
@@ -40186,7 +40231,7 @@ index 10892b94f86f7c4c0382df7ae35fd9a84b6985b1..87b3a5e21f87a9e448745ed9837f666a
  ) {
    let basePower: number;
    const turnOrder = attacker.stats.spe > defender.stats.spe ? 'first' : 'last';
-@@ -574,10 +589,10 @@ export function calculateBasePowerBWXY(
+@@ -574,10 +594,10 @@ export function calculateBasePowerBWXY(
      }
      break;
    // Triple Kick's damage increases after each consecutive hit (10, 20, 30)
@@ -40201,7 +40246,7 @@ index 10892b94f86f7c4c0382df7ae35fd9a84b6985b1..87b3a5e21f87a9e448745ed9837f666a
    case 'Crush Grip':
    case 'Wring Out':
      basePower = 100 * Math.floor((defender.curHP() * 4096) / defender.maxHP());
-@@ -587,7 +602,9 @@ export function calculateBasePowerBWXY(
+@@ -587,7 +607,9 @@ export function calculateBasePowerBWXY(
    default:
      basePower = move.bp;
    }
@@ -40212,15 +40257,19 @@ index 10892b94f86f7c4c0382df7ae35fd9a84b6985b1..87b3a5e21f87a9e448745ed9837f666a
    if (basePower === 0) {
      return 0;
    }
-@@ -606,6 +623,7 @@ export function calculateBasePowerBWXY(
+@@ -605,7 +627,11 @@ export function calculateBasePowerBWXY(
+     hit
    );
  
++  if (mods?.isCharged && move.hasType('Electric')) {
++    bpMods.unshift(8192);
++  }
    basePower = OF16(Math.max(1, pokeRound((basePower * chainMods(bpMods, 41, 2097152)) / 4096)));
 +  desc.moveBP = basePower;
    return basePower;
  }
  
-@@ -656,7 +674,7 @@ export function calculateBPModsBWXY(
+@@ -656,7 +682,7 @@ export function calculateBPModsBWXY(
    ) {
      bpMods.push(6144);
      desc.attackerAbility = attacker.ability;
@@ -40229,7 +40278,7 @@ index 10892b94f86f7c4c0382df7ae35fd9a84b6985b1..87b3a5e21f87a9e448745ed9837f666a
      bpMods.push(5325);
      desc.attackerAbility = attacker.ability;
    } else if (
-@@ -746,7 +764,7 @@ export function calculateBPModsBWXY(
+@@ -746,7 +772,7 @@ export function calculateBPModsBWXY(
    }
  
    if (hasAteAbilityTypeChange) {
@@ -40238,7 +40287,7 @@ index 10892b94f86f7c4c0382df7ae35fd9a84b6985b1..87b3a5e21f87a9e448745ed9837f666a
      desc.attackerAbility = attacker.ability;
    } else if (
      (attacker.hasAbility('Mega Launcher') && move.flags.pulse) ||
-@@ -813,7 +831,7 @@ export function calculateAttackBWXY(
+@@ -813,7 +839,7 @@ export function calculateAttackBWXY(
  ) {
    let attack: number;
    const attackSource = move.named('Foul Play') ? defender : attacker;
@@ -40247,7 +40296,7 @@ index 10892b94f86f7c4c0382df7ae35fd9a84b6985b1..87b3a5e21f87a9e448745ed9837f666a
    desc.attackEVs =
      move.named('Foul Play')
        ? getStatDescriptionText(gen, defender, attackStat, field.defenderSide.isPowerTrick)
-@@ -935,7 +953,7 @@ export function calculateDefenseBWXY(
+@@ -935,7 +961,7 @@ export function calculateDefenseBWXY(
    isCritical = false
  ) {
    let defense: number;
@@ -40256,7 +40305,7 @@ index 10892b94f86f7c4c0382df7ae35fd9a84b6985b1..87b3a5e21f87a9e448745ed9837f666a
    const hitsPhysical = defenseStat === 'def';
  
    desc.defenseEVs = getStatDescriptionText(
-@@ -1040,8 +1058,13 @@ function calculateBaseDamageBWXY(
+@@ -1040,8 +1066,13 @@ function calculateBaseDamageBWXY(
    field: Field,
    desc: RawDesc,
    isCritical = false,
@@ -40272,7 +40321,7 @@ index 10892b94f86f7c4c0382df7ae35fd9a84b6985b1..87b3a5e21f87a9e448745ed9837f666a
    const isSpread = field.gameType !== 'Singles' &&
      ['allAdjacent', 'allAdjacentFoes'].includes(move.target);
 diff --git a/src/mechanics/gen789.ts b/src/mechanics/gen789.ts
-index 3b6a67601a4b88c5824a7b4bf2cfd43406fdd6ff..24a38aa378c2361449f30c1abfd9f6315355d6ab 100644
+index 3b6a67601a4b88c5824a7b4bf2cfd43406fdd6ff..804b3bca98bd6c1efa4951c6b06fafde1bcd6d72 100644
 --- a/src/mechanics/gen789.ts
 +++ b/src/mechanics/gen789.ts
 @@ -1,3 +1,4 @@
@@ -40486,7 +40535,15 @@ index 3b6a67601a4b88c5824a7b4bf2cfd43406fdd6ff..24a38aa378c2361449f30c1abfd9f631
      protect = true;
      desc.isProtected = true;
    }
-@@ -661,7 +674,7 @@ export function calculateSMSSSV(
+@@ -657,11 +670,14 @@ export function calculateSMSSSV(
+     const child = attacker.clone();
+     child.ability = 'Parental Bond (Child)' as AbilityName;
+     checkMultihitBoost(gen, child, defender, move, field, desc);
+-    childDamage = calculateSMSSSV(gen, child, defender, move, field).damage as number[];
++    childDamage = calculateSMSSSV(
++      gen, child, defender, move, field,
++      mods?.isCharged ? { isCharged: true } : undefined
++    ).damage as number[];
      desc.attackerAbility = attacker.ability;
    }
  
@@ -40495,7 +40552,7 @@ index 3b6a67601a4b88c5824a7b4bf2cfd43406fdd6ff..24a38aa378c2361449f30c1abfd9f631
    for (let i = 0; i < 16; i++) {
      damage[i] =
        getFinalDamage(baseDamage, i, typeEffectiveness, applyBurn, stabMod, finalMod, protect);
-@@ -681,6 +694,7 @@ export function calculateSMSSSV(
+@@ -681,6 +697,7 @@ export function calculateSMSSSV(
        numAttacks = move.hits;
      }
      let usedItems = [false, false];
@@ -40503,7 +40560,7 @@ index 3b6a67601a4b88c5824a7b4bf2cfd43406fdd6ff..24a38aa378c2361449f30c1abfd9f631
      const damageMatrix = [damage];
      for (let times = 1; times < numAttacks; times++) {
        usedItems = checkMultihitBoost(gen, attacker, defender, move,
-@@ -692,7 +706,9 @@ export function calculateSMSSSV(
+@@ -692,7 +709,9 @@ export function calculateSMSSSV(
        // Check if lost -ate ability. Typing stays the same, only boost is lost
        // Cannot be regained during multihit move and no Normal moves with stat drawbacks
        hasAteAbilityTypeChange = hasAteAbilityTypeChange &&
@@ -40514,7 +40571,7 @@ index 3b6a67601a4b88c5824a7b4bf2cfd43406fdd6ff..24a38aa378c2361449f30c1abfd9f631
  
        if (move.timesUsed! > 1) {
          // Adaptability does not change between hits of a multihit, only between turns
-@@ -711,7 +727,8 @@ export function calculateSMSSSV(
+@@ -711,7 +730,8 @@ export function calculateSMSSSV(
          field,
          hasAteAbilityTypeChange,
          desc,
@@ -40524,7 +40581,7 @@ index 3b6a67601a4b88c5824a7b4bf2cfd43406fdd6ff..24a38aa378c2361449f30c1abfd9f631
        );
        const newBaseDamage = calculateBaseDamageSMSSSV(
          gen,
-@@ -723,7 +740,8 @@ export function calculateSMSSSV(
+@@ -723,7 +743,8 @@ export function calculateSMSSSV(
          move,
          field,
          desc,
@@ -40534,7 +40591,7 @@ index 3b6a67601a4b88c5824a7b4bf2cfd43406fdd6ff..24a38aa378c2361449f30c1abfd9f631
        );
        const newFinalMods = calculateFinalModsSMSSSV(
          gen,
-@@ -738,7 +756,7 @@ export function calculateSMSSSV(
+@@ -738,7 +759,7 @@ export function calculateSMSSSV(
        );
        const newFinalMod = chainMods(newFinalMods, 41, 131072);
  
@@ -40543,7 +40600,7 @@ index 3b6a67601a4b88c5824a7b4bf2cfd43406fdd6ff..24a38aa378c2361449f30c1abfd9f631
        for (let i = 0; i < 16; i++) {
          const newFinalDamage = getFinalDamage(
            newBaseDamage,
-@@ -752,8 +770,12 @@ export function calculateSMSSSV(
+@@ -752,8 +773,12 @@ export function calculateSMSSSV(
          damageArray[i] = newFinalDamage;
        }
        damageMatrix[times] = damageArray;
@@ -40556,7 +40613,7 @@ index 3b6a67601a4b88c5824a7b4bf2cfd43406fdd6ff..24a38aa378c2361449f30c1abfd9f631
      desc.defenseBoost = origDefBoost;
      desc.attackBoost = origAtkBoost;
    }
-@@ -773,6 +795,7 @@ export function calculateBasePowerSMSSSV(
+@@ -773,6 +798,7 @@ export function calculateBasePowerSMSSSV(
    hasAteAbilityTypeChange: boolean,
    desc: RawDesc,
    hit = 1,
@@ -40564,7 +40621,7 @@ index 3b6a67601a4b88c5824a7b4bf2cfd43406fdd6ff..24a38aa378c2361449f30c1abfd9f631
  ) {
    const turnOrder = attacker.stats.spe > defender.stats.spe ? 'first' : 'last';
  
-@@ -858,9 +881,11 @@ export function calculateBasePowerSMSSSV(
+@@ -858,9 +884,11 @@ export function calculateBasePowerSMSSSV(
      desc.moveBP = basePower;
      break;
    case 'Weather Ball':
@@ -40578,7 +40635,7 @@ index 3b6a67601a4b88c5824a7b4bf2cfd43406fdd6ff..24a38aa378c2361449f30c1abfd9f631
      desc.moveBP = basePower;
      break;
    case 'Terrain Pulse':
-@@ -945,20 +970,20 @@ export function calculateBasePowerSMSSSV(
+@@ -945,20 +973,20 @@ export function calculateBasePowerSMSSSV(
        desc.moveName = 'Tri Attack';
      }
      break;
@@ -40611,7 +40668,7 @@ index 3b6a67601a4b88c5824a7b4bf2cfd43406fdd6ff..24a38aa378c2361449f30c1abfd9f631
    case 'Crush Grip':
    case 'Wring Out':
      basePower = 100 * Math.floor((defender.curHP() * 4096) / defender.maxHP());
-@@ -977,18 +1002,22 @@ export function calculateBasePowerSMSSSV(
+@@ -977,18 +1005,22 @@ export function calculateBasePowerSMSSSV(
    default:
      basePower = move.bp;
    }
@@ -40643,7 +40700,17 @@ index 3b6a67601a4b88c5824a7b4bf2cfd43406fdd6ff..24a38aa378c2361449f30c1abfd9f631
    const bpMods = calculateBPModsSMSSSV(
      gen,
      attacker,
-@@ -1014,6 +1043,7 @@ export function calculateBasePowerSMSSSV(
+@@ -1001,6 +1033,9 @@ export function calculateBasePowerSMSSSV(
+     turnOrder,
+     hit
+   );
++  if (mods?.isCharged && move.hasType('Electric')) {
++    bpMods.unshift(8192);
++  }
+   basePower = OF16(Math.max(1, pokeRound((basePower * chainMods(bpMods, 41, 2097152)) / 4096)));
+   if (
+     attacker.teraType &&
+@@ -1014,6 +1049,7 @@ export function calculateBasePowerSMSSSV(
      basePower = 60;
      desc.moveBP = 60;
    }
@@ -40651,7 +40718,7 @@ index 3b6a67601a4b88c5824a7b4bf2cfd43406fdd6ff..24a38aa378c2361449f30c1abfd9f631
    return basePower;
  }
  
-@@ -1191,7 +1221,7 @@ export function calculateBPModsSMSSSV(
+@@ -1191,7 +1227,7 @@ export function calculateBPModsSMSSSV(
      (attacker.hasAbility('Sand Force') &&
        field.hasWeather('Sand') && move.hasType('Rock', 'Ground', 'Steel')) ||
      (attacker.hasAbility('Analytic') &&
@@ -40660,7 +40727,7 @@ index 3b6a67601a4b88c5824a7b4bf2cfd43406fdd6ff..24a38aa378c2361449f30c1abfd9f631
      (attacker.hasAbility('Tough Claws') && move.flags.contact) ||
      (attacker.hasAbility('Punk Rock') && move.flags.sound)
    ) {
-@@ -1300,11 +1330,12 @@ export function calculateAttackSMSSSV(
+@@ -1300,11 +1336,12 @@ export function calculateAttackSMSSSV(
  ) {
    let attack: number;
    const attackSource = move.named('Foul Play') ? defender : attacker;
@@ -40676,7 +40743,7 @@ index 3b6a67601a4b88c5824a7b4bf2cfd43406fdd6ff..24a38aa378c2361449f30c1abfd9f631
    desc.attackEVs =
      move.named('Foul Play')
        ? getStatDescriptionText(
-@@ -1390,7 +1421,8 @@ export function calculateAtModsSMSSSV(
+@@ -1390,7 +1427,8 @@ export function calculateAtModsSMSSSV(
    } else if (
      (attacker.hasAbility('Steelworker') && move.hasType('Steel')) ||
      (attacker.hasAbility('Dragon\'s Maw') && move.hasType('Dragon')) ||
@@ -40686,7 +40753,7 @@ index 3b6a67601a4b88c5824a7b4bf2cfd43406fdd6ff..24a38aa378c2361449f30c1abfd9f631
    ) {
      atMods.push(6144);
      desc.attackerAbility = attacker.ability;
-@@ -1506,7 +1538,8 @@ export function calculateDefenseSMSSSV(
+@@ -1506,7 +1544,8 @@ export function calculateDefenseSMSSSV(
  ) {
    let defense: number;
    const hitsPhysical = move.overrideDefensiveStat === 'def' || move.category === 'Physical';
@@ -40696,7 +40763,7 @@ index 3b6a67601a4b88c5824a7b4bf2cfd43406fdd6ff..24a38aa378c2361449f30c1abfd9f631
    desc.defenseEVs = getStatDescriptionText(
      gen, defender, defenseStat, field.defenderSide.isPowerTrick, field.isWonderRoom
    );
-@@ -1555,10 +1588,10 @@ export function calculateDfModsSMSSSV(
+@@ -1555,10 +1594,10 @@ export function calculateDfModsSMSSSV(
    gen: Generation,
    attacker: Pokemon,
    defender: Pokemon,
@@ -40709,7 +40776,7 @@ index 3b6a67601a4b88c5824a7b4bf2cfd43406fdd6ff..24a38aa378c2361449f30c1abfd9f631
    hitsPhysical = false
  ) {
    const dfMods = [];
-@@ -1635,7 +1668,7 @@ export function calculateDfModsSMSSSV(
+@@ -1635,7 +1674,7 @@ export function calculateDfModsSMSSSV(
  }
  
  function calculateBaseDamageSMSSSV(
@@ -40718,7 +40785,7 @@ index 3b6a67601a4b88c5824a7b4bf2cfd43406fdd6ff..24a38aa378c2361449f30c1abfd9f631
    attacker: Pokemon,
    defender: Pokemon,
    basePower: number,
-@@ -1645,8 +1678,13 @@ function calculateBaseDamageSMSSSV(
+@@ -1645,8 +1684,13 @@ function calculateBaseDamageSMSSSV(
    field: Field,
    desc: RawDesc,
    isCritical = false,
@@ -40733,7 +40800,7 @@ index 3b6a67601a4b88c5824a7b4bf2cfd43406fdd6ff..24a38aa378c2361449f30c1abfd9f631
    const isSpread = field.gameType !== 'Singles' &&
       ['allAdjacent', 'allAdjacentFoes'].includes(move.target);
    if (isSpread) {
-@@ -1657,24 +1695,27 @@ function calculateBaseDamageSMSSSV(
+@@ -1657,24 +1701,27 @@ function calculateBaseDamageSMSSSV(
      baseDamage = pokeRound(OF32(baseDamage * 1024) / 4096);
    }
  
@@ -40768,7 +40835,7 @@ index 3b6a67601a4b88c5824a7b4bf2cfd43406fdd6ff..24a38aa378c2361449f30c1abfd9f631
      }
    }
  
-@@ -1687,7 +1728,7 @@ function calculateBaseDamageSMSSSV(
+@@ -1687,7 +1734,7 @@ function calculateBaseDamageSMSSSV(
  }
  
  export function calculateFinalModsSMSSSV(
@@ -41091,10 +41158,10 @@ index 5dd545ec9df5e47bdf4af6251c14a15394a0d14d..f8491786f01b8da0d3ba7db39032f61c
  }
 diff --git a/src/showdex.ts b/src/showdex.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..ec9646f0204f1c5c6510e90049740fbda13af885
+index 0000000000000000000000000000000000000000..0c2ddb27547be152a0373563a71e83431e121c25
 --- /dev/null
 +++ b/src/showdex.ts
-@@ -0,0 +1,171 @@
+@@ -0,0 +1,174 @@
 +/**
 + * @file `showdex.ts` - Anything used to implement `@smogon/calc` mods for Showdex.
 + * @author Keith Choison <keith@tize.io>
@@ -41187,6 +41254,9 @@ index 0000000000000000000000000000000000000000..ec9646f0204f1c5c6510e90049740fbd
 +   * @see https://github.com/smogon/damage-calc/commit/718d832eb5d5101e15587d709e7a26a3588a8edd
 +   */
 +  hitBasePowers?: number[];
++
++  /** Whether Charge doubles the power of this Electric attack. */
++  isCharged?: boolean;
 +
 +  /**
 +   * Whether damage from stage hazards (e.g., *Stealth Rock*) should be excluded from the NHKO chance.

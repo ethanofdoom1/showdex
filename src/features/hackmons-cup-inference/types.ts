@@ -281,6 +281,9 @@ export interface HackmonsInferencePokemonSnapshot {
    */
   flashFire?: boolean;
 
+  /** Whether Charge was active before this attack, including charges granted by an ability. */
+  charged?: boolean;
+
   /**
    * Whether Tera Shell forced this hit "not very effective" (logged just before it), so its
    * effectiveness line says nothing about the move's type.
