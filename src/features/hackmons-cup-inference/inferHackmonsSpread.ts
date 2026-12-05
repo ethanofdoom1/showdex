@@ -534,7 +534,9 @@ const modifierOverrideFromClass = (
   id: modifier.id,
   ...(modifier.slot === 'item' ? { item: modifier.representative as ItemName } : null),
   ...(modifier.slot === 'ability' ? { ability: modifier.representative as AbilityName } : null),
-  ...(modifier.scope === 'spe' && !modifier.conditionalSpeed ? { speedMultiplier: modifier.multiplier } : null),
+  ...(modifier.slot === 'ability' && modifier.scope === 'spe' && !modifier.conditionalSpeed
+    ? { speedMultiplier: modifier.multiplier }
+    : null),
 });
 
 // null leaves the live ability & item -- revealed, else none (see NoAbility) -- as the search modelled them
@@ -923,6 +925,11 @@ const applyEventFieldSnapshot = (
   dirtyTerrain: null,
 });
 
+const itemSuppressed = (
+  field?: HackmonsInferenceFieldSnapshot,
+  snapshot?: HackmonsInferencePokemonSnapshot,
+): boolean => !!(field?.isMagicRoom || snapshot?.embargoed);
+
 // the item held at the time of the event: one this very hit consumed (a resist berry, a Gem), else what a
 // later Trick/Switcheroo revealed it held then, else one the mon only lost later (Showdown keeps it as
 // prevItem), else whatever it holds now. No snapshot reads as the parser's default: nothing lost yet.
@@ -1000,6 +1007,7 @@ const applyEventPokemonSnapshot = (
 
 const applyInferencePokemonAssumptions = (
   pokemon: CalcdexPokemon,
+  snapshot?: HackmonsInferencePokemonSnapshot,
   neutralizeUnconfirmedAbility?: boolean,
   modifierOverride?: ModifierOverride,
 ): CalcdexPokemon => ({
@@ -1011,7 +1019,9 @@ const applyInferencePokemonAssumptions = (
   // a `dirtyAbility` override, so the search-candidate mon's ability is neutralized until confirmed.
   dirtyAbility: null,
   dirtyItem: null,
-  abilityToggled: pokemon.ability ? pokemon.abilityToggled : false,
+  abilityToggled: (modifierOverride?.ability || pokemon.ability) === 'Unburden'
+    ? !!(snapshot?.unburdenActive ?? snapshot?.itemLost)
+    : !!pokemon.ability && pokemon.abilityToggled,
   dirtyBoostedStat: null,
 
   // the event's own stat stages (e.g. a self-inflicted Def/SpDef drop from Armor Cannon) are set
@@ -1525,7 +1535,7 @@ const eventCalcBase = (
     state.format,
     candidatePokemon,
     candidateSnapshot,
-  ), !candidateSnapshot?.abilityConfirmed, modifierOverride);
+  ), candidateSnapshot, !candidateSnapshot?.abilityConfirmed, modifierOverride);
   // a copier keeps its own HP, level, item & status; the stats it copied are set per spread
   // (evaluateCandidateEvent()), and an ability revealed since its Transform overrides the candidate's
   const asOther = (pokemon: CalcdexPokemon): CalcdexPokemon => (context.copied ? {
@@ -1557,7 +1567,7 @@ const eventCalcBase = (
     moveRepeatCount: event.attackerMoveRepeatCount || 0,
     defenseCurled: !!event.attackerDefenseCurled,
     useMax: !!event.attackerDynamaxed,
-  }), event.attackerSnapshot));
+  }), event.attackerSnapshot), event.attackerSnapshot);
   const defenderSide: CalcdexPokemon = relation === 'defender' ? {
     ...candidateAtEvent,
     boosts: cloneBoostSnapshot(event.defenderBoosts),
@@ -1566,7 +1576,7 @@ const eventCalcBase = (
     ...defenderMatch.pokemon,
     boosts: cloneBoostSnapshot(event.defenderBoosts),
     status: event.defenderStatus ?? defenderMatch.pokemon.status,
-  }), event.defenderSnapshot));
+  }), event.defenderSnapshot), event.defenderSnapshot);
 
   // the defender's HP was previously left at whatever it is RIGHT NOW, several turns after this
   // event -- wrong for anything that reads it (Multiscale, Crush Grip, Super Fang), and the reason
@@ -1580,6 +1590,7 @@ const eventCalcBase = (
   const suppressed = (pokemonId: string) => !!gasHolder && gasHolder !== pokemonId;
   const attackerWithFaints = applyEventFaintCount({
     ...attackerSide,
+    ...(event.attackerSnapshot?.embargoed ? { item: '' as ItemName } : null),
     ...(suppressed(event.attackerId) ? { ability: NoAbility } : null),
     ...(attackerAbilityId === 'analytic' ? { abilityToggled: !!event.attackerMovedLast } : null),
     ...(attackerAbilityId === 'stakeout' ? { abilityToggled: !!event.defenderSwitchedIn } : null),
@@ -1590,6 +1601,7 @@ const eventCalcBase = (
     context,
     applyEventFaintCount({
       ...defenderSide,
+      ...(event.defenderSnapshot?.embargoed ? { item: '' as ItemName } : null),
       ...(suppressed(event.defenderId) ? { ability: NoAbility } : null),
     }, event.defenderFaintCount),
   );
@@ -1973,8 +1985,27 @@ const KnownItemSpeedMultiplier: Record<string, number> = {
 };
 
 const knownItemSpeedMultiplier = (
-  pokemon: CalcdexPokemon,
-): number => KnownItemSpeedMultiplier[formatId(pokemon?.dirtyItem || pokemon?.item)] || 1;
+  item?: ItemName,
+): number => KnownItemSpeedMultiplier[formatId(item)] || 1;
+
+const activeSpeedItem = (
+  item: ItemName,
+  ability: string,
+  field: HackmonsInferenceFieldSnapshot,
+  snapshot: HackmonsInferencePokemonSnapshot,
+  gen: number,
+): ItemName => {
+  if (itemSuppressed(field, snapshot)) {
+    return '' as ItemName;
+  }
+
+  // Klutz leaves EV training items active, and Gen 4 Iron Ball still reduces Speed.
+  if (formatId(ability) === 'klutz' && !PokemonSpeedReductionItems.includes(item) && !(gen === 4 && item === 'Iron Ball')) {
+    return '' as ItemName;
+  }
+
+  return item;
+};
 
 const applyStatBoost = (
   stat: number,
@@ -2410,7 +2441,12 @@ const movesLastInBracket = (
     : findPokemonByLogName(state, event.defenderName, event.defenderKey, event.defenderId)?.pokemon;
   const ours = playerKey === state.authPlayerKey;
   const ability = ours || snapshot?.abilityConfirmed ? formatId(snapshot?.revealedAbility || pokemon?.ability) : null;
-  const item = ours ? formatId(pokemon?.item) : snapshot?.itemConfirmed && !snapshot.itemLost ? snapshot.revealedItem : null;
+  const heldItem = ours
+    ? applyEventItem(pokemon, snapshot)?.item
+    : snapshot?.itemLost ? null : (
+      snapshot?.heldItem === undefined ? snapshot?.revealedItem : snapshot.heldItem
+    ) as ItemName;
+  const item = formatId(activeSpeedItem(heldItem, ability, event.field, snapshot, state.gen));
   const moveName = side === 'faster' ? event.moveName : event.slowerMoveName;
   const status = (getGenDexForFormat(state.format)?.moves.get(formatId(moveName) as never) as { category?: string; })?.category === 'Status';
 
@@ -2461,7 +2497,7 @@ const knownAbilitySpeedMultiplier = (
   const umbrella = formatId(pokemon?.dirtyItem ?? pokemon?.item) === 'utilityumbrella';
 
   switch (formatId(pokemon?.ability)) {
-    case 'unburden': return snapshot?.itemLost ? 2 : 1;
+    case 'unburden': return (snapshot?.unburdenActive ?? snapshot?.itemLost) ? 2 : 1;
     case 'swiftswim': return !umbrella && ['Rain', 'Heavy Rain'].includes(field?.weather) ? 2 : 1;
     case 'chlorophyll': return !umbrella && ['Sun', 'Harsh Sunshine'].includes(field?.weather) ? 2 : 1;
     case 'sandrush': return field?.weather === 'Sand' ? 2 : 1;
@@ -2502,22 +2538,24 @@ const resolveSpeedEventContext = (
     : null;
   // serverStats are the battle's real numbers; spreadStats follow any spread edit made in the Calcdex
   const otherRawSpe = otherPokemon ? (otherPokemon.serverStats?.spe || otherPokemon.spreadStats?.spe || null) : null;
-  const otherItemSpeedMultiplier = knownItemSpeedMultiplier(otherPokemon);
+  const otherItem = activeSpeedItem(otherPokemon?.item, otherPokemon?.ability, event.field, otherSnapshot, state.gen);
   const candidateSnapshot = relation === 'attacker' ? event.attackerSnapshot : event.defenderSnapshot;
   const candidateAtEvent = relation ? applyEventItem({
     ...candidatePokemon,
     dirtyItem: null,
     ...(candidateSnapshot?.revealedAbility ? { ability: candidateSnapshot.revealedAbility as AbilityName } : null),
   }, candidateSnapshot) : null;
+  const candidateAbility = candidateSnapshot?.abilityConfirmed ? candidateAtEvent?.ability : null;
+  const candidateItem = activeSpeedItem(candidateAtEvent?.item, candidateAbility, event.field, candidateSnapshot, state.gen);
 
   return {
     relation,
     samePriority,
     otherRawSpe,
-    otherItemSpeedMultiplier,
-    otherPokemon,
-    candidateItemSpeedMultiplier: knownItemSpeedMultiplier(candidateAtEvent),
-    candidateAtEvent,
+    otherItemSpeedMultiplier: knownItemSpeedMultiplier(otherItem),
+    otherPokemon: otherPokemon && { ...otherPokemon, item: otherItem },
+    candidateItemSpeedMultiplier: knownItemSpeedMultiplier(candidateItem),
+    candidateAtEvent: candidateAtEvent && { ...candidateAtEvent, item: candidateItem },
     candidateAbilityConfirmed: !!candidateSnapshot?.abilityConfirmed,
     gen: state.gen,
   };
@@ -2576,8 +2614,15 @@ const resolveCandidateSpeedValues = (
   const abilityHolder = modifierOverride?.ability
     ? { ...context.candidateAtEvent, ability: modifierOverride.ability }
     : context.candidateAbilityConfirmed ? context.candidateAtEvent : null;
+  const overrideItem = modifierOverride?.item && activeSpeedItem(
+    modifierOverride.item,
+    abilityHolder?.ability,
+    event.field,
+    candidateSnapshot,
+    context.gen,
+  );
   const candidateMultiplier = (modifierOverride?.speedMultiplier || 1)
-    * (modifierOverride?.item ? 1 : context.candidateItemSpeedMultiplier)
+    * (modifierOverride?.item ? knownItemSpeedMultiplier(overrideItem) : context.candidateItemSpeedMultiplier)
     * (abilityHolder ? knownAbilitySpeedMultiplier(abilityHolder, event.field, candidateStatus, candidateSnapshot, context.gen) : 1)
     * observedSpeedMultiplier(candidateSnapshot)
     * (candidateSide?.isTailwind ? 2 : 1);
@@ -3100,7 +3145,10 @@ const hasChoiceLockViolation = (
   const movesByStint = new Map<number, Set<string>>();
 
   events.forEach((event) => {
-    if (event.eventType === 'speed' || contexts.get(event.id)?.relation !== 'attacker') {
+    if (event.eventType === 'speed'
+      || contexts.get(event.id)?.relation !== 'attacker'
+      || event.attackerDynamaxed
+      || itemSuppressed(event.field, event.attackerSnapshot)) {
       return;
     }
 

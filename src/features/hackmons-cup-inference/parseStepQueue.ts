@@ -252,6 +252,8 @@ const clonePokemonSnapshot = (
   roosted: !!snapshot?.roosted,
   grounded: !!snapshot?.grounded,
   itemLost: !!snapshot?.itemLost,
+  embargoed: !!snapshot?.embargoed,
+  unburdenActive: !!snapshot?.unburdenActive,
   consumedItem: snapshot?.consumedItem || undefined,
   itemEpoch: snapshot?.itemEpoch,
   heldItem: snapshot?.heldItem,
@@ -670,7 +672,12 @@ const processChunk = (
 
       history[epoch] = name;
       abilityHistoryState.set(pokemonId, history);
-      pokemonState.set(pokemonId, { ...snapshot, abilityConfirmed: true, abilityEpoch: epoch || undefined });
+      pokemonState.set(pokemonId, {
+        ...snapshot,
+        abilityConfirmed: true,
+        abilityEpoch: epoch || undefined,
+        unburdenActive: !change && snapshot.unburdenActive,
+      });
     };
 
     steps.forEach((step, stepIndex) => {
@@ -1077,11 +1084,13 @@ const processChunk = (
         }
       }
 
-      if ((type === '-start' || type === '-end') && effectId(parts[3]) === 'powertrick') {
+      const volatile = ({ powertrick: 'powerTrick', embargo: 'embargoed' } as const)[effectId(parts[3])];
+
+      if ((type === '-start' || type === '-end') && volatile) {
         const pokemon = parsePokemonToken(parts[2]);
 
         if (pokemon.id) {
-          pokemonState.set(pokemon.id, { ...clonePokemonSnapshot(pokemonState.get(pokemon.id)), powerTrick: type === '-start' });
+          pokemonState.set(pokemon.id, { ...clonePokemonSnapshot(pokemonState.get(pokemon.id)), [volatile]: type === '-start' });
         }
 
         return;
@@ -1336,6 +1345,7 @@ const processChunk = (
             revealedItem: item,
             // `-item` is a reveal or a newly gained item (Trick, Pickup, Harvest), `-enditem` a loss
             itemLost: type === '-enditem',
+            unburdenActive: type === '-enditem',
           });
         }
 

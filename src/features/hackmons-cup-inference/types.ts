@@ -218,6 +218,12 @@ export interface HackmonsInferencePokemonSnapshot {
    */
   itemLost?: boolean;
 
+  /** Embargo suppresses this Pokemon's held item until the effect ends or it switches. */
+  embargoed?: boolean;
+
+  /** Item loss can activate Unburden only during the current stay on the field. */
+  unburdenActive?: boolean;
+
   /**
    * An item consumed by this very hit -- a resist berry (defender) or a Gem (attacker) -- which the
    * log reports just before the damage, and which still applied to it.
