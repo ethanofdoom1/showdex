@@ -627,6 +627,8 @@ const processChunk = (
         const snapshotOf = (move: PendingMove) => clonePokemonSnapshot(context?.pokemon.get(move.attackerId));
         const fasterSnapshot = snapshotOf(fasterMove);
         const slowerSnapshot = snapshotOf(slowerMove);
+        const reciprocalSwap = fasterSnapshot.speedSource === slowerMove.attackerId
+          && slowerSnapshot.speedSource === fasterMove.attackerId;
 
         events.push({
           eventType: 'speed',
@@ -649,8 +651,7 @@ const processChunk = (
             || !!slowerMove.orderForced
             || !!fasterMove.transformed
             || !!slowerMove.transformed
-            || !!fasterSnapshot.speedSource
-            || !!slowerSnapshot.speedSource,
+            || (!!(fasterSnapshot.speedSource || slowerSnapshot.speedSource) && !reciprocalSwap),
           trickRoom: trickRoom || undefined,
           attackerBoosts: cloneBoosts(boostsOf(fasterMove)),
           defenderBoosts: cloneBoosts(boostsOf(slowerMove)),
@@ -1705,13 +1706,19 @@ const processChunk = (
         ? attackerCopied === defender.id && !defenderCopied
         : defenderCopied === pendingMove.attackerId;
       const moveId = formatId(pendingMove.moveName);
-      const swappedSpeed = pokemonState.get(pendingMove.attackerId)?.speedSource || pokemonState.get(defender.id)?.speedSource;
+      const attackerSpeedSource = pokemonState.get(pendingMove.attackerId)?.speedSource;
+      const defenderSpeedSource = pokemonState.get(defender.id)?.speedSource;
+      const swappedSpeed = attackerSpeedSource || defenderSpeedSource;
+      const speedFromOutsidePair = (
+        (attackerSpeedSource && attackerSpeedSource !== defender.id)
+          || (defenderSpeedSource && defenderSpeedSource !== pendingMove.attackerId)
+      );
 
       if (
         FormulaBypassingMoveIds.has(moveId)
           || ((attackerCopied || defenderCopied) && !copyPair)
-          // The calculator uses each participant's own Speed. Ordinary damage still reads its own stats.
-          || (swappedSpeed && ['electroball', 'gyroball'].includes(moveId))
+          // Only the two participants' raw stats are available when fitting the hit.
+          || (swappedSpeed && (copyPair || speedFromOutsidePair) && ['electroball', 'gyroball'].includes(moveId))
       ) {
         hpState.set(defender.id, hp.hp);
         maxHpState.set(defender.id, maxHp);

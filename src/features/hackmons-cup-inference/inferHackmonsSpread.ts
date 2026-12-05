@@ -1710,6 +1710,13 @@ const evaluateCandidateEvent = (
 
   if (!rolls?.length) {
     const base = eventCalcBase(state, event, candidatePokemon, context, modifierOverride);
+    const candidateSnapshot = relation === 'attacker' ? event.attackerSnapshot : event.defenderSnapshot;
+    const otherSnapshot = relation === 'attacker' ? event.defenderSnapshot : event.attackerSnapshot;
+    const borrowedCandidateSpeed = context.influence.dependsOnSpeed && !!candidateSnapshot?.speedSource;
+    const borrowedOtherSpeed = context.influence.dependsOnSpeed && !!otherSnapshot?.speedSource;
+    const otherSpread = (borrowedCandidateSpeed || borrowedOtherSpeed) ? (
+      base.other.serverStats || base.other.spreadStats || calcPokemonSpreadStats(state.format, base.other)
+    ) : null;
     // the one part that changes between candidates: their spread (and the HP it scales to)
     const candidateWithEventHp = applyEventHp(
       {
@@ -1717,7 +1724,7 @@ const evaluateCandidateEvent = (
         nature,
         ivs,
         evs,
-        spreadStats: candidateSpreadStats,
+        spreadStats: borrowedCandidateSpeed ? { ...candidateSpreadStats, spe: otherSpread.spe } : candidateSpreadStats,
       },
       relation === 'attacker' ? event.attackerStartHp : event.startHp,
       relation === 'attacker' ? event.attackerMaxHp : event.maxHp,
@@ -1732,6 +1739,9 @@ const evaluateCandidateEvent = (
           .filter((stat) => stat !== 'hp' && typeof candidateSpreadStats?.[stat] === 'number')
           .map((stat) => [stat, candidateSpreadStats[stat]])),
       } as Showdown.StatsTable,
+    } : borrowedOtherSpeed ? {
+      ...base.other,
+      spreadStats: { ...otherSpread, spe: candidateSpreadStats.spe },
     } : base.other;
     const attackerWithEventHp = relation === 'attacker' ? candidateWithEventHp : other;
     const defenderWithEventHp = relation === 'defender' ? candidateWithEventHp : other;
@@ -1743,7 +1753,7 @@ const evaluateCandidateEvent = (
       // cancellation), which the base candidate shares with every spread -- so it's built once, unless
       // its stats are the spread's own
       const otherSmogon = () => {
-        if (context.copied) {
+        if (context.copied || borrowedOtherSpeed) {
           return createSmogonPokemon(state.format, state.gameType, other, relation === 'attacker' ? null : context.moveName, base.candidate);
         }
 
@@ -2085,6 +2095,7 @@ interface DamageEventContext {
 interface SpeedEventContext {
   relation: EventRelation;
   samePriority: boolean;
+  swappedSpeeds: boolean;
   otherRawSpe: number;
   otherItemSpeedMultiplier: number;
   otherPokemon: CalcdexPokemon;
@@ -2577,6 +2588,9 @@ const resolveSpeedEventContext = (
   return {
     relation,
     samePriority,
+    swappedSpeeds: event.attackerSnapshot?.speedSource === event.defenderId
+      && event.defenderSnapshot?.speedSource === event.attackerId
+      && !!event.attackerSnapshot?.speedSource,
     otherRawSpe,
     otherItemSpeedMultiplier: knownItemSpeedMultiplier(otherItem),
     otherPokemon: otherPokemon && { ...otherPokemon, item: otherItem, ability: otherAbility },
@@ -2599,12 +2613,13 @@ interface CandidateSpeedValues {
 const resolveOtherSpeed = (
   event: HackmonsInferenceEvent,
   context: SpeedEventContext,
+  rawSpeed = context?.otherRawSpe,
 ): number | null => {
   if (!context?.relation || !context.otherRawSpe) {
     return null;
   }
 
-  const { relation, otherRawSpe, otherItemSpeedMultiplier } = context;
+  const { relation, otherItemSpeedMultiplier } = context;
   const otherSnapshot = relation === 'attacker' ? event.defenderSnapshot : event.attackerSnapshot;
   const otherSide = relation === 'attacker' ? event.defenderSide : event.attackerSide;
   const otherStatus = relation === 'attacker' ? event.defenderStatus : event.attackerStatus;
@@ -2614,7 +2629,7 @@ const resolveOtherSpeed = (
     * (context.otherAbilitySuppressed ? 1 : observedSpeedMultiplier(otherSnapshot))
     * (otherSide?.isTailwind ? 2 : 1);
 
-  return applySpeedModifiers(otherRawSpe, otherBoosts, otherStatus, otherMultiplier, context.gen);
+  return applySpeedModifiers(rawSpeed, otherBoosts, otherStatus, otherMultiplier, context.gen);
 };
 
 const resolveCandidateSpeed = (
@@ -2660,11 +2675,12 @@ const resolveCandidateSpeedValues = (
   context: SpeedEventContext,
   modifierOverride?: ModifierOverride,
 ): CandidateSpeedValues | null => {
-  const otherSpeed = resolveOtherSpeed(event, context);
   const candidateRawSpe = candidateSpreadStats?.spe;
+  const otherSpeed = resolveOtherSpeed(event, context, context.swappedSpeeds ? candidateRawSpe : undefined);
+  const candidateActorRawSpe = context.swappedSpeeds ? context.otherRawSpe : candidateRawSpe;
 
-  return otherSpeed && candidateRawSpe
-    ? { candidateSpeed: resolveCandidateSpeed(event, candidateRawSpe, context, modifierOverride), otherSpeed }
+  return otherSpeed != null && candidateRawSpe && candidateActorRawSpe
+    ? { candidateSpeed: resolveCandidateSpeed(event, candidateActorRawSpe, context, modifierOverride), otherSpeed }
     : null;
 };
 
@@ -4265,7 +4281,7 @@ const collectSpeedTrigger = (
     const context = speedContexts.get(event.id);
 
     return context?.relation === 'attacker'
-      && evaluateCandidateSpeedEvent(event, highSpreadStats, context) > 0;
+      && evaluateCandidateSpeedEvent(event, context.swappedSpeeds ? lowSpreadStats : highSpreadStats, context) > 0;
   });
 
   if (fasterInfeasible.length) {
@@ -4276,7 +4292,7 @@ const collectSpeedTrigger = (
     const context = speedContexts.get(event.id);
 
     return context?.relation === 'defender'
-      && evaluateCandidateSpeedEvent(event, lowSpreadStats, context) > 0;
+      && evaluateCandidateSpeedEvent(event, context.swappedSpeeds ? highSpreadStats : lowSpreadStats, context) > 0;
   });
 
   if (slowerInfeasible.length) {
@@ -4861,6 +4877,7 @@ interface SpeedObservation {
   relation: 'attacker' | 'defender';
   otherName: string;
   bound: number | null;
+  swapped: boolean;
 }
 
 // Invert the same roundings used for scoring. For a strict threshold above a tied Speed, the first
@@ -4873,15 +4890,18 @@ const firstRawSpeedAtLeast = (
 ): number => {
   let low = 0;
   let high = Math.max(1, threshold);
+  const scaled = (raw: number) => (
+    context.swappedSpeeds ? resolveOtherSpeed(event, context, raw) : resolveCandidateSpeed(event, raw, context, override)
+  );
 
-  while (resolveCandidateSpeed(event, high, context, override) < threshold) {
+  while (scaled(high) < threshold) {
     high *= 2;
   }
 
   while (low < high) {
     const middle = Math.floor((low + high) / 2);
 
-    if (resolveCandidateSpeed(event, middle, context, override) < threshold) {
+    if (scaled(middle) < threshold) {
       low = middle + 1;
     } else {
       high = middle;
@@ -4906,17 +4926,24 @@ const describeSpeedBound = (
       return;
     }
 
-    const { relation } = context;
-    const faster = relation === 'attacker';
-    const otherName = faster ? event.defenderName : event.attackerName;
-    const otherSpeed = resolveOtherSpeed(event, context);
+    const { relation, swappedSpeeds } = context;
+    const faster = swappedSpeeds ? relation === 'defender' : relation === 'attacker';
+    const otherName = relation === 'attacker' ? event.defenderName : event.attackerName;
+    const fixedSpeed = swappedSpeeds
+      ? context.otherRawSpe && resolveCandidateSpeed(event, context.otherRawSpe, context, adoptedOverride)
+      : resolveOtherSpeed(event, context);
+
+    if (swappedSpeeds && fixedSpeed == null) {
+      return;
+    }
 
     observations.push({
-      relation,
+      relation: faster ? 'attacker' : 'defender',
       otherName: otherName || 'opponent',
-      bound: otherSpeed == null ? null : (
-        faster ? firstRawSpeedAtLeast(event, context, otherSpeed, adoptedOverride)
-          : firstRawSpeedAtLeast(event, context, otherSpeed + 1, adoptedOverride) - 1
+      swapped: swappedSpeeds,
+      bound: fixedSpeed == null ? null : (
+        faster ? firstRawSpeedAtLeast(event, context, fixedSpeed, adoptedOverride)
+          : firstRawSpeedAtLeast(event, context, fixedSpeed + 1, adoptedOverride) - 1
       ),
     });
   });
@@ -4938,12 +4965,12 @@ const describeSpeedBound = (
 
   if (lowerBounds.length) {
     const tightest = lowerBounds.reduce((best, o) => (o.bound > best.bound ? o : best));
-    notes.push(`Outsped ${tightest.otherName} (Spe ≥ ${tightest.bound})`);
+    notes.push(`${tightest.swapped ? 'Speed Swap with' : 'Outsped'} ${tightest.otherName} (Spe ≥ ${tightest.bound})`);
   }
 
   if (upperBounds.length) {
     const tightest = upperBounds.reduce((best, o) => (o.bound < best.bound ? o : best));
-    notes.push(`Outsped by ${tightest.otherName} (Spe ≤ ${tightest.bound})`);
+    notes.push(`${tightest.swapped ? 'Speed Swap with' : 'Outsped by'} ${tightest.otherName} (Spe ≤ ${tightest.bound})`);
   }
 
   const seenNonNumeric = new Set<string>();
