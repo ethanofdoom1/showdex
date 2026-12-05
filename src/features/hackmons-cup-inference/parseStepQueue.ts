@@ -351,6 +351,7 @@ interface ChunkMutableState {
   abilityHistoryState: Map<string, string[]>;
   // from the log's `|gen|N`: through gen 7 a turn's order is fixed at its start, gen 8+ re-sorts it
   gen?: number;
+  freeForAll?: boolean;
 }
 
 const createParserState = (): ChunkMutableState => ({
@@ -440,6 +441,7 @@ const cloneParserState = (
   itemHistoryState: new Map([...state.itemHistoryState].map(([id, items]) => [id, [...items]])),
   abilityHistoryState: new Map([...state.abilityHistoryState].map(([id, abilities]) => [id, [...abilities]])),
   gen: state.gen,
+  freeForAll: state.freeForAll,
 });
 
 // processes a single turn-chunk against the running (mutable) parser state, returning just that
@@ -684,6 +686,12 @@ const processChunk = (
         return;
       }
 
+      if (type === 'gametype') {
+        state.freeForAll = parts[2] === 'freeforall';
+
+        return;
+      }
+
       // abilities: `-ability` with a [from] is a CHANGE (Trace, Receiver, Role Play, Worry Seed, ...),
       // without one a reveal; elsewhere a [from] ability tag reveals its owner's -- the [of] mon where the
       // sim names one on these lines, else the line's own (`-heal` & Pickpocket/Magician `-item` name the
@@ -917,6 +925,27 @@ const processChunk = (
           state.trickRoomActive = active;
           return;
         }
+      }
+
+      if (type === '-swapsideconditions') {
+        // Court Change moves the conditions with their remaining durations and emits no side starts.
+        const sides: CalcdexPlayerKey[] = state.freeForAll ? ['p1', 'p4', 'p2', 'p3'] : ['p1', 'p2'];
+        const tailwind = sides.map((side) => tailwindState.has(side));
+        const screens = sides.map((side) => screenState.get(side));
+
+        sides.forEach((side, index) => {
+          const previous = (index + sides.length - 1) % sides.length;
+
+          if (tailwind[previous]) {
+            tailwindState.add(side);
+          } else {
+            tailwindState.delete(side);
+          }
+
+          screenState.set(side, screens[previous] || new Set());
+        });
+
+        return;
       }
 
       if (type === '-sidestart' || type === '-sideend') {
@@ -1375,27 +1404,49 @@ const processChunk = (
         return;
       }
 
-      if (type === '-swapboost') {
+      if (type === '-invertboost' || type === '-clearpositiveboost' || type === '-clearnegativeboost') {
+        const pokemon = parsePokemonToken(parts[2]);
+
+        if (pokemon.id) {
+          const boosts = getBoosts(boostState, pokemon.id);
+
+          Object.entries(boosts).forEach(([stat, amount]) => {
+            const key = stat as Showdown.StatNameNoHp;
+
+            boosts[key] = type === '-invertboost'
+              ? -amount || 0
+              : type === '-clearpositiveboost' ? Math.min(0, amount) : Math.max(0, amount);
+          });
+        }
+
+        return;
+      }
+
+      if (type === '-swapboost' || type === '-copyboost') {
         const source = parsePokemonToken(parts[2]);
         const target = parsePokemonToken(parts[3]);
         const sourceBoosts = cloneBoosts(getBoosts(boostState, source.id));
         const targetBoosts = cloneBoosts(getBoosts(boostState, target.id));
-        const filteredStats = parts.slice(4)
-          .map(statFromLog)
-          .filter((stat): stat is Showdown.StatNameNoHp => !!stat);
+        // Heart Swap and Psych Up omit the stat list; Power Swap and Guard Swap comma-separate it.
+        const stats = parts[4] && !parts[4].startsWith('[')
+          ? parts[4].split(',').map(statFromLog).filter(Boolean)
+          : Object.keys(sourceBoosts) as Showdown.StatNameNoHp[];
 
-        if (!source.id || !target.id || !filteredStats.length) {
+        if (!source.id || !target.id || !stats.length) {
           ignoredEventCount++;
           return;
         }
 
-        filteredStats.forEach((stat) => {
-          sourceBoosts[stat] = getBoosts(boostState, target.id)[stat] || 0;
-          targetBoosts[stat] = getBoosts(boostState, source.id)[stat] || 0;
+        stats.forEach((stat) => {
+          [sourceBoosts[stat], targetBoosts[stat]] = [targetBoosts[stat], sourceBoosts[stat]];
         });
 
         boostState.set(source.id, sourceBoosts);
-        boostState.set(target.id, targetBoosts);
+
+        if (type === '-swapboost') {
+          boostState.set(target.id, targetBoosts);
+        }
+
         return;
       }
 
