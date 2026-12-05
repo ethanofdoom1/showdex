@@ -224,6 +224,9 @@ export interface HackmonsInferencePokemonSnapshot {
   /** Item loss can activate Unburden only during the current stay on the field. */
   unburdenActive?: boolean;
 
+  /** The original owner of this Pokemon's raw Speed after Speed Swap. */
+  speedSource?: string;
+
   /**
    * An item consumed by this very hit -- a resist berry (defender) or a Gem (attacker) -- which the
    * log reports just before the damage, and which still applied to it.

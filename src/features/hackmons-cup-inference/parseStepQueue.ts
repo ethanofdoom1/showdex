@@ -254,6 +254,7 @@ const clonePokemonSnapshot = (
   itemLost: !!snapshot?.itemLost,
   embargoed: !!snapshot?.embargoed,
   unburdenActive: !!snapshot?.unburdenActive,
+  speedSource: snapshot?.speedSource,
   consumedItem: snapshot?.consumedItem || undefined,
   itemEpoch: snapshot?.itemEpoch,
   heldItem: snapshot?.heldItem,
@@ -623,6 +624,8 @@ const processChunk = (
         const boostsOf = (move: PendingMove) => (move === firstMove ? move.boosts : context?.boosts.get(move.attackerId));
         const statusOf = (move: PendingMove) => (move === firstMove ? move.status : context?.status.get(move.attackerId) ?? move.status);
         const snapshotOf = (move: PendingMove) => clonePokemonSnapshot(context?.pokemon.get(move.attackerId));
+        const fasterSnapshot = snapshotOf(fasterMove);
+        const slowerSnapshot = snapshotOf(slowerMove);
 
         events.push({
           eventType: 'speed',
@@ -644,7 +647,9 @@ const processChunk = (
             || !!fasterMove.orderForced
             || !!slowerMove.orderForced
             || !!fasterMove.transformed
-            || !!slowerMove.transformed,
+            || !!slowerMove.transformed
+            || !!fasterSnapshot.speedSource
+            || !!slowerSnapshot.speedSource,
           trickRoom: trickRoom || undefined,
           attackerBoosts: cloneBoosts(boostsOf(fasterMove)),
           defenderBoosts: cloneBoosts(boostsOf(slowerMove)),
@@ -653,8 +658,8 @@ const processChunk = (
           attackerSide: { isTailwind: !!fasterMove.attackerKey && !!context?.tailwind.has(fasterMove.attackerKey) },
           defenderSide: { isTailwind: !!slowerMove.attackerKey && !!context?.tailwind.has(slowerMove.attackerKey) },
           field: cloneFieldSnapshot(context?.field || fieldState),
-          attackerSnapshot: snapshotOf(fasterMove),
-          defenderSnapshot: snapshotOf(slowerMove),
+          attackerSnapshot: fasterSnapshot,
+          defenderSnapshot: slowerSnapshot,
           rawLine: `|speed|${fasterMove.attackerName}|${fasterMove.moveName}|${slowerMove.attackerName}|${slowerMove.moveName}`,
         });
       }
@@ -1149,6 +1154,23 @@ const processChunk = (
 
         if (pokemon.id) {
           pursuitTargetIds.add(pokemon.id);
+        }
+
+        return;
+      }
+
+      if (type === '-activate' && effectId(parts[3]) === 'speedswap') {
+        const source = parsePokemonToken(parts[2]).id;
+        const target = parsePokemonToken(ofToken).id;
+
+        if (source && target) {
+          const sourceSnapshot = getPokemonSnapshot(pokemonState, source);
+          const targetSnapshot = getPokemonSnapshot(pokemonState, target);
+          const sourceStat = sourceSnapshot.speedSource || source;
+          const targetStat = targetSnapshot.speedSource || target;
+
+          pokemonState.set(source, { ...sourceSnapshot, speedSource: targetStat === source ? undefined : targetStat });
+          pokemonState.set(target, { ...targetSnapshot, speedSource: sourceStat === target ? undefined : sourceStat });
         }
 
         return;
@@ -1662,10 +1684,14 @@ const processChunk = (
       const copyPair = attackerCopied
         ? attackerCopied === defender.id && !defenderCopied
         : defenderCopied === pendingMove.attackerId;
+      const moveId = formatId(pendingMove.moveName);
+      const swappedSpeed = pokemonState.get(pendingMove.attackerId)?.speedSource || pokemonState.get(defender.id)?.speedSource;
 
       if (
-        FormulaBypassingMoveIds.has(formatId(pendingMove.moveName))
+        FormulaBypassingMoveIds.has(moveId)
           || ((attackerCopied || defenderCopied) && !copyPair)
+          // The calculator uses each participant's own Speed. Ordinary damage still reads its own stats.
+          || (swappedSpeed && ['electroball', 'gyroball'].includes(moveId))
       ) {
         hpState.set(defender.id, hp.hp);
         maxHpState.set(defender.id, maxHp);

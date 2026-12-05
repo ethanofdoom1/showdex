@@ -2051,11 +2051,6 @@ const applySpeedModifiers = (
   return modified;
 };
 
-const hasSpeedModifier = (
-  boosts?: Partial<Showdown.StatsTableNoHp>,
-  status?: Showdown.PokemonStatus | '',
-): boolean => !!(boosts?.spe || status === 'par');
-
 interface DamageEventContext {
   attackerMatch: ReturnType<typeof findPokemonByLogName>;
   defenderMatch: ReturnType<typeof findPokemonByLogName>;
@@ -2514,7 +2509,7 @@ const resolveSpeedEventContext = (
   event: HackmonsInferenceEvent,
   candidatePokemon: CalcdexPokemon,
 ): SpeedEventContext => {
-  const samePriority = !eventHasPriorityMismatch(state, event);
+  const samePriority = !event.speedOrderSuppressed && !eventHasPriorityMismatch(state, event);
   const fasterMatch = findPokemonByLogName(state, event.attackerName, event.attackerKey, event.attackerId);
   const slowerMatch = findPokemonByLogName(state, event.defenderName, event.defenderKey, event.defenderId);
   const relation: EventRelation = !fasterMatch?.pokemon || !slowerMatch?.pokemon
@@ -2589,19 +2584,12 @@ const resolveOtherSpeed = (
   return applySpeedModifiers(otherRawSpe, otherBoosts, otherStatus, otherMultiplier, context.gen);
 };
 
-const resolveCandidateSpeedValues = (
+const resolveCandidateSpeed = (
   event: HackmonsInferenceEvent,
-  candidateSpreadStats: Partial<Showdown.StatsTable>,
+  candidateRawSpe: number,
   context: SpeedEventContext,
   modifierOverride?: ModifierOverride,
-): CandidateSpeedValues | null => {
-  const otherSpeed = resolveOtherSpeed(event, context);
-  const candidateRawSpe = candidateSpreadStats?.spe;
-
-  if (!otherSpeed || !candidateRawSpe) {
-    return null;
-  }
-
+): number => {
   // modifierOverride is a HYPOTHESIS applied only to the candidate; the other (known) mon's speed
   // instead uses its own real item at the time (resolveOtherSpeed()) -- ignoring that (as this used
   // to) makes a real Scarf/Iron Ball on our own side look like a speed contradiction on the
@@ -2626,11 +2614,23 @@ const resolveCandidateSpeedValues = (
     * (abilityHolder ? knownAbilitySpeedMultiplier(abilityHolder, event.field, candidateStatus, candidateSnapshot, context.gen) : 1)
     * observedSpeedMultiplier(candidateSnapshot)
     * (candidateSide?.isTailwind ? 2 : 1);
-  const candidateSpeed = relation === 'attacker'
+  return relation === 'attacker'
     ? applySpeedModifiers(candidateRawSpe, event.attackerBoosts, event.attackerStatus, candidateMultiplier, context.gen)
     : applySpeedModifiers(candidateRawSpe, event.defenderBoosts, event.defenderStatus, candidateMultiplier, context.gen);
+};
 
-  return { candidateSpeed, otherSpeed };
+const resolveCandidateSpeedValues = (
+  event: HackmonsInferenceEvent,
+  candidateSpreadStats: Partial<Showdown.StatsTable>,
+  context: SpeedEventContext,
+  modifierOverride?: ModifierOverride,
+): CandidateSpeedValues | null => {
+  const otherSpeed = resolveOtherSpeed(event, context);
+  const candidateRawSpe = candidateSpreadStats?.spe;
+
+  return otherSpeed && candidateRawSpe
+    ? { candidateSpeed: resolveCandidateSpeed(event, candidateRawSpe, context, modifierOverride), otherSpeed }
+    : null;
 };
 
 const evaluateCandidateSpeedEvent = (
@@ -4826,57 +4826,63 @@ interface SpeedObservation {
   relation: 'attacker' | 'defender';
   otherName: string;
   bound: number | null;
-  label: string;
 }
 
-// turns the candidate mon's speed-order events into human-readable bounds, e.g. "Outsped Vaporeon
-// (Spe >= 167)". A numeric bound is only shown when the *other* mon is the viewing player's own
-// Pokemon (so its Spe is actually known); same-priority is required or the order isn't speed-based
+// Invert the same roundings used for scoring. For a strict threshold above a tied Speed, the first
+// raw stat that exceeds it minus one is the largest raw stat that could still have moved second.
+const firstRawSpeedAtLeast = (
+  event: HackmonsInferenceEvent,
+  context: SpeedEventContext,
+  threshold: number,
+  override?: ModifierOverride,
+): number => {
+  let low = 0;
+  let high = Math.max(1, threshold);
+
+  while (resolveCandidateSpeed(event, high, context, override) < threshold) {
+    high *= 2;
+  }
+
+  while (low < high) {
+    const middle = Math.floor((low + high) / 2);
+
+    if (resolveCandidateSpeed(event, middle, context, override) < threshold) {
+      low = middle + 1;
+    } else {
+      high = middle;
+    }
+  }
+
+  return low;
+};
+
 const describeSpeedBound = (
-  state: CalcdexBattleState,
-  candidatePokemon: CalcdexPokemon,
   speedEvents: HackmonsInferenceEvent[],
+  speedContexts: Map<string, SpeedEventContext>,
+  adoptedOverride?: ModifierOverride,
   adoptedSpeedModifier?: HackmonsModifierClass,
 ): string[] => {
   const observations: SpeedObservation[] = [];
 
   speedEvents.forEach((event) => {
-    if (eventHasPriorityMismatch(state, event)) {
+    const context = speedContexts.get(event.id);
+
+    if (!context?.samePriority || !context.relation) {
       return;
     }
 
-    const relation = resolveEventRelation(state, event, candidatePokemon);
-
-    if (!relation) {
-      return;
-    }
-
-    // in a speed event the attacker is the faster mon, the defender is the slower mon
-    const otherName = relation === 'attacker' ? event.defenderName : event.attackerName;
-    const context = resolveSpeedEventContext(state, event, candidatePokemon);
-    const otherBoosts = relation === 'attacker' ? event.defenderBoosts : event.attackerBoosts;
-    const otherStatus = relation === 'attacker' ? event.defenderStatus : event.attackerStatus;
-    const candidateBoosts = relation === 'attacker' ? event.attackerBoosts : event.defenderBoosts;
-    const candidateStatus = relation === 'attacker' ? event.attackerStatus : event.defenderStatus;
-    const candidateSnapshot = relation === 'attacker' ? event.attackerSnapshot : event.defenderSnapshot;
-    // the same event-time Speed resolveCandidateSpeedValues() scores with
-    const otherModifiedSpe = resolveOtherSpeed(event, context);
-    const candidateSide = relation === 'attacker' ? event.attackerSide : event.defenderSide;
-    // a logged boost (e.g. Quark Drive) on the candidate means its EFFECTIVE Spe beat this, not its raw stat
-    const speedLabel = hasSpeedModifier(otherBoosts, otherStatus)
-      || hasSpeedModifier(candidateBoosts, candidateStatus)
-      || (otherModifiedSpe != null && otherModifiedSpe !== context.otherRawSpe)
-      || observedSpeedMultiplier(candidateSnapshot) !== 1
-      || context?.candidateItemSpeedMultiplier !== 1
-      || !!candidateSide?.isTailwind
-      ? 'modified Spe'
-      : 'Spe';
+    const { relation } = context;
+    const faster = relation === 'attacker';
+    const otherName = faster ? event.defenderName : event.attackerName;
+    const otherSpeed = resolveOtherSpeed(event, context);
 
     observations.push({
       relation,
       otherName: otherName || 'opponent',
-      bound: otherModifiedSpe,
-      label: speedLabel,
+      bound: otherSpeed == null ? null : (
+        faster ? firstRawSpeedAtLeast(event, context, otherSpeed, adoptedOverride)
+          : firstRawSpeedAtLeast(event, context, otherSpeed + 1, adoptedOverride) - 1
+      ),
     });
   });
 
@@ -4884,43 +4890,25 @@ const describeSpeedBound = (
     return [];
   }
 
-  // every numeric observation constrains the SAME candidate's Spe, so collapse each direction down
-  // to its single tightest bound instead of emitting one (often redundant, sometimes duplicate-looking
-  // but differently-worded) note per event -- e.g. multiple "outsped Vaporeon" events at different
-  // boost states should surface only the highest resulting lower bound, not all of them
+  // Compare bounds only after converting each observation to the same unmodified stat.
   const lowerBounds = observations.filter((o) => o.relation === 'attacker' && o.bound != null);
   const upperBounds = observations.filter((o) => o.relation === 'defender' && o.bound != null);
   const nonNumeric = observations.filter((o) => o.bound == null);
 
   const notes: string[] = [];
 
-  // "raw" here means pre-item/ability -- the modified bound is what was actually observed, the raw
-  // one is what the candidate's true (unmodified) Spe stat must be to produce it
-  // (a conditional class's multiplier held on some pairs only, so it can't be divided out of a bound)
-  const rawAnnotation = (bound: number): string => (
-    adoptedSpeedModifier && !adoptedSpeedModifier.conditionalSpeed
-      ? ` (×${adoptedSpeedModifier.multiplier} ${adoptedSpeedModifier.slot} assumed → raw ${adoptedSpeedModifier.multiplier > 1 ? '≥' : '≤'} ${Math.round(bound / adoptedSpeedModifier.multiplier)})`
-      : ''
-  );
-
-  // a conditional class's multiplier held on some pairs only (Swift Swim in rain), so it can't be
-  // divided out of a bound -- say where it was assumed instead
-  if (adoptedSpeedModifier?.conditionalSpeed) {
-    notes.push(`${adoptedSpeedModifier.representative} assumed (×${adoptedSpeedModifier.multiplier} only while its condition held)`);
+  if (adoptedSpeedModifier) {
+    notes.push(`${adoptedSpeedModifier.representative} assumed`);
   }
 
   if (lowerBounds.length) {
     const tightest = lowerBounds.reduce((best, o) => (o.bound > best.bound ? o : best));
-    const annotation = adoptedSpeedModifier?.multiplier > 1 ? rawAnnotation(tightest.bound) : '';
-
-    notes.push(`Outsped ${tightest.otherName} (${tightest.label} ≥ ${tightest.bound})${annotation}`);
+    notes.push(`Outsped ${tightest.otherName} (Spe ≥ ${tightest.bound})`);
   }
 
   if (upperBounds.length) {
     const tightest = upperBounds.reduce((best, o) => (o.bound < best.bound ? o : best));
-    const annotation = adoptedSpeedModifier?.multiplier < 1 ? rawAnnotation(tightest.bound) : '';
-
-    notes.push(`Outsped by ${tightest.otherName} (${tightest.label} ≤ ${tightest.bound})${annotation}`);
+    notes.push(`Outsped by ${tightest.otherName} (Spe ≤ ${tightest.bound})`);
   }
 
   const seenNonNumeric = new Set<string>();
@@ -5239,9 +5227,9 @@ export const inferHackmonsSpread = (
       event.eventType !== 'speed' && publishedEventIds.has(event.id)
     ));
     const speedNotes = describeSpeedBound(
-      state,
-      candidateMatch,
       candidateEvents.filter((event) => event.eventType === 'speed'),
+      speedContexts,
+      adoptedOverride,
       adoptedSpeedModifier?.inferredModifier.modifier,
     );
 
