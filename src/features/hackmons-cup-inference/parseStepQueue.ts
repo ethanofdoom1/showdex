@@ -6,13 +6,13 @@ import { type CalcdexPlayerKey } from '@showdex/interfaces/calc';
 import { chunkStepQueueTurns } from '@showdex/utils/battle/chunkStepQueueTurns';
 import { formatId } from '@showdex/utils/core/formatId';
 import { NoAbility } from './isInferenceFormat';
+import { resolveIllusion } from './resolveIllusion';
 import {
   type HackmonsDamageEffectiveness,
   type HackmonsInferenceEvent,
   type HackmonsInferenceFieldSnapshot,
   type HackmonsInferencePokemonSnapshot,
   type HackmonsInferenceSideSnapshot,
-  type HackmonsIllusionReveal,
 } from './types';
 
 interface PendingMove {
@@ -305,10 +305,6 @@ const parsePokemonToken = (token: string): { id: string; slot?: string; playerKe
   };
 };
 
-const parseSpeciesName = (
-  details: string,
-): string => (details || '').split(',')[0]?.trim() || '';
-
 const parseHpToken = (token: string): { hp?: number; maxhp?: number; } => {
   const [value] = (token || '').split(' ');
   const [hp, maxhp] = (value || '').split('/').map((n) => Number(n));
@@ -457,7 +453,6 @@ const processChunk = (
   state: ChunkMutableState,
 ): {
   events: HackmonsInferenceEvent[];
-  illusionReveals: HackmonsIllusionReveal[];
   ignoredEventCount: number;
 } => {
   const {
@@ -486,7 +481,6 @@ const processChunk = (
   } = state;
 
   const events: HackmonsInferenceEvent[] = [];
-  const illusionReveals: HackmonsIllusionReveal[] = [];
   let ignoredEventCount = 0;
 
   {
@@ -839,32 +833,25 @@ const processChunk = (
         return;
       }
 
-      if (['switch', 'drag', 'replace'].includes(type)) {
+      if (type === 'replace') {
+        // The Illusion just ended. It is the same active Pokémon, with its existing HP and stages.
+        flushPendingDamageEvents();
+        return;
+      }
+
+      if (type === '-end' && effectId(parts[3]) === 'illusion') {
+        recordAbility(parsePokemonToken(parts[2]).id, 'Illusion');
+        return;
+      }
+
+      if (type === 'switch' || type === 'drag') {
         flushPendingDamageEvents();
 
         const pokemon = parsePokemonToken(parts[2]);
         const hp = parseHpToken(parts[4]);
 
         if (pokemon.id) {
-          if (type !== 'replace') {
-            switchedInIds.add(pokemon.id);
-          }
-
-          if (type === 'replace' && pokemon.slot) {
-            const revealedName = pokemon.name || parseSpeciesName(parts[3]);
-            const revealedSpecies = parseSpeciesName(parts[3]) || revealedName;
-
-            if (revealedName) {
-              illusionReveals.push({
-                slot: pokemon.slot,
-                revealedName,
-                revealedId: formatId(`${pokemon.slot}:${revealedName}`),
-                revealedSpecies,
-                turn: turnNumber,
-                revealedStint: activeSlotStintState.get(pokemon.slot) || 0,
-              });
-            }
-          }
+          switchedInIds.add(pokemon.id);
 
           clearBoosts(boostState, pokemon.id);
           // status persists across switches; the switch line's condition (`246/357 brn`) carries it
@@ -1828,7 +1815,6 @@ const processChunk = (
 
   return {
     events,
-    illusionReveals,
     ignoredEventCount,
   };
 };
@@ -1837,7 +1823,6 @@ interface ParserCacheEntry {
   cachedStepQueue: string[];
   closedChunkCount: number;
   closedEvents: HackmonsInferenceEvent[];
-  closedIllusionReveals: HackmonsIllusionReveal[];
   closedIgnoredCount: number;
   state: ChunkMutableState;
 }
@@ -1860,82 +1845,6 @@ const isStepQueuePrefix = (
   }
 
   return true;
-};
-
-const revealKey = (
-  slot: string,
-  stint: number,
-): string => `${slot}:${stint}`;
-
-const remapIllusionEvents = (
-  events: HackmonsInferenceEvent[],
-  illusionReveals: HackmonsIllusionReveal[],
-): {
-  events: HackmonsInferenceEvent[];
-  ignoredEventCount: number;
-} => {
-  if (!illusionReveals.length) {
-    return { events, ignoredEventCount: 0 };
-  }
-
-  const revealsBySlotStint = new Map(illusionReveals.map((reveal) => [revealKey(reveal.slot, reveal.revealedStint), reveal]));
-  const revealedSlots = new Set(illusionReveals.map((reveal) => reveal.slot));
-  let ignoredEventCount = 0;
-  const remappedEvents: HackmonsInferenceEvent[] = [];
-
-  events.forEach((event) => {
-    let remappedEvent = event;
-    let remapped = false;
-    let quarantine = false;
-    const attackerNeedsCheck = !!event.attackerSlot && revealedSlots.has(event.attackerSlot);
-    const defenderNeedsCheck = !!event.defenderSlot && revealedSlots.has(event.defenderSlot);
-
-    if (attackerNeedsCheck) {
-      const reveal = typeof event.attackerStint === 'number'
-        ? revealsBySlotStint.get(revealKey(event.attackerSlot, event.attackerStint))
-        : null;
-
-      if (reveal?.revealedName && reveal.revealedId) {
-        remappedEvent = {
-          ...remappedEvent,
-          attackerName: reveal.revealedName,
-          attackerId: reveal.revealedId,
-        };
-        remapped = true;
-      } else if (typeof event.attackerStint !== 'number') {
-        quarantine = true;
-      }
-    }
-
-    if (defenderNeedsCheck) {
-      const reveal = typeof event.defenderStint === 'number'
-        ? revealsBySlotStint.get(revealKey(event.defenderSlot, event.defenderStint))
-        : null;
-
-      if (reveal?.revealedName && reveal.revealedId) {
-        remappedEvent = {
-          ...remappedEvent,
-          defenderName: reveal.revealedName,
-          defenderId: reveal.revealedId,
-        };
-        remapped = true;
-      } else if (typeof event.defenderStint !== 'number') {
-        quarantine = true;
-      }
-    }
-
-    if (quarantine && !remapped) {
-      ignoredEventCount++;
-      return;
-    }
-
-    remappedEvents.push(remappedEvent);
-  });
-
-  return {
-    events: remappedEvents,
-    ignoredEventCount,
-  };
 };
 
 // a swap reveals what a mon held BEFORE it, after its earlier events were already emitted (and cached):
@@ -2000,14 +1909,17 @@ const resolveRevealedAbilities = (
 export const parseHackmonsInferenceEvents = (
   stepQueue: string[],
   battleId?: string,
+  knownTeam?: Pick<Showdown.ServerPokemon, 'details'>[],
 ): {
   events: HackmonsInferenceEvent[];
   ignoredEventCount: number;
+  pendingIllusionSlots: string[];
 } => {
-  const chunks = chunkStepQueueTurns(stepQueue);
+  const { steps, unresolvedNames, pendingSlots } = resolveIllusion(stepQueue || [], knownTeam || []);
+  const chunks = chunkStepQueueTurns(steps);
 
   if (!chunks.length) {
-    return { events: [], ignoredEventCount: 0 };
+    return { events: [], ignoredEventCount: 0, pendingIllusionSlots: [] };
   }
 
   const cached = battleId ? ParserStateCache.get(battleId) : null;
@@ -2015,7 +1927,7 @@ export const parseHackmonsInferenceEvents = (
   // a reload/rejoin rebuilds stepQueue from scratch -- if the previously-parsed content isn't a
   // literal prefix of the new one anymore, the saved walk state is for a different timeline and must
   // be discarded (full reparse) rather than resumed from
-  const canResume = !!cached && isStepQueuePrefix(cached.cachedStepQueue, stepQueue);
+  const canResume = !!cached && isStepQueuePrefix(cached.cachedStepQueue, steps);
 
   // the *last* chunk is always treated as still "open" (more steps may get appended to the same turn
   // before the next `|turn|` line arrives), so only chunks before it are ever trusted as "closed" and
@@ -2024,11 +1936,9 @@ export const parseHackmonsInferenceEvents = (
   const runningState = canResume ? cloneParserState(cached.state) : createParserState();
   const preLoopState = cloneParserState(runningState);
   const baseClosedEvents = canResume ? cached.closedEvents : [];
-  const baseClosedIllusionReveals = canResume ? cached.closedIllusionReveals : [];
   const baseClosedIgnoredCount = canResume ? cached.closedIgnoredCount : 0;
 
   const chunkEventLists: HackmonsInferenceEvent[][] = [];
-  const chunkIllusionRevealLists: HackmonsIllusionReveal[][] = [];
   const chunkIgnoredCounts: number[] = [];
   let preLastChunkState = preLoopState;
 
@@ -2038,12 +1948,10 @@ export const parseHackmonsInferenceEvents = (
     const turnNumber = Number(turn) || i;
     const {
       events: chunkEvents,
-      illusionReveals: chunkIllusionReveals,
       ignoredEventCount: chunkIgnoredCount,
     } = processChunk(steps, turnNumber, runningState);
 
     chunkEventLists.push(chunkEvents);
-    chunkIllusionRevealLists.push(chunkIllusionReveals);
     chunkIgnoredCounts.push(chunkIgnoredCount);
 
     // snapshot state as of right before the (new) last chunk begins, for the next incremental resume
@@ -2057,22 +1965,16 @@ export const parseHackmonsInferenceEvents = (
     ...baseClosedEvents,
     ...chunkEventLists.slice(0, lastIndex).flat(),
   ];
-  const closedIllusionReveals = [
-    ...baseClosedIllusionReveals,
-    ...chunkIllusionRevealLists.slice(0, lastIndex).flat(),
-  ];
   const closedIgnoredCount = baseClosedIgnoredCount
     + chunkIgnoredCounts.slice(0, lastIndex).reduce((total, count) => total + count, 0);
   const openEvents = chunkEventLists[lastIndex] || [];
-  const openIllusionReveals = chunkIllusionRevealLists[lastIndex] || [];
   const openIgnoredCount = chunkIgnoredCounts[lastIndex] || 0;
 
   if (battleId) {
     ParserStateCache.set(battleId, {
-      cachedStepQueue: [...stepQueue],
+      cachedStepQueue: [...steps],
       closedChunkCount: chunks.length - 1,
       closedEvents,
-      closedIllusionReveals,
       closedIgnoredCount,
       state: preLastChunkState,
     });
@@ -2082,16 +1984,14 @@ export const parseHackmonsInferenceEvents = (
     }
   }
 
-  const remapped = remapIllusionEvents(
-    [...closedEvents, ...openEvents],
-    [...closedIllusionReveals, ...openIllusionReveals],
-  );
+  const allEvents = [...closedEvents, ...openEvents];
+  const events = unresolvedNames.size
+    ? allEvents.filter((event) => !unresolvedNames.has(event.attackerName) && !unresolvedNames.has(event.defenderName))
+    : allEvents;
 
   return {
-    events: resolveRevealedAbilities(
-      resolveSwappedItems(remapped.events, runningState.itemHistoryState),
-      runningState.abilityHistoryState,
-    ),
-    ignoredEventCount: closedIgnoredCount + openIgnoredCount + remapped.ignoredEventCount,
+    events: resolveRevealedAbilities(resolveSwappedItems(events, runningState.itemHistoryState), runningState.abilityHistoryState),
+    ignoredEventCount: closedIgnoredCount + openIgnoredCount + allEvents.length - events.length,
+    pendingIllusionSlots: pendingSlots,
   };
 };

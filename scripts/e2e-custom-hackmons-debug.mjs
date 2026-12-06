@@ -112,8 +112,7 @@ ${backup.moves.map((move) => `- ${move}`).join('\n')}
 `;
 
 // opponent (team B) Zoroark that disguises as its Mew teammate via Illusion -- Mew is LAST in the
-// party so Illusion copies it. Used by the `illusion` scenario to prove disguised damage events are
-// remapped onto the revealed Zoroark (not the innocent Mew).
+// party so Illusion copies it. The real Mew also deals damage between Zoroark's two appearances.
 const teamBWithZoroarkIllusion = () => `=== [${formatId}] Showdex Custom B ===
 
 Zoroark @ Leftovers
@@ -130,6 +129,7 @@ Level: 100
 EVs: 252 HP / 252 Def / 4 SpD
 Bold Nature
 - Recover
+- Water Gun
 `;
 
 // two-mon team with a fully custom species/ability/item/spread per slot. `item: null` omits the
@@ -209,14 +209,8 @@ const scenarios = {
     )),
   },
 
-  // Illusion (Zoroark) -> disguised-stint damage events must be remapped onto the revealed Zoroark
-  // (or quarantined), never left poisoning the innocent copied teammate. Choreography (copied-mon-out-
-  // before-reveal hypothesis): T1 the disguised Zoroark (shown as "Mew") deals Night Slash damage while
-  // A only Recovers (no reveal); T2 the disguised Zoroark switches OUT and the real copied Mew switches
-  // IN (a genuine Mew |switch| that precedes any |replace|); T3 the real Mew switches OUT and Zoroark
-  // switches back IN, re-disguised as "Mew"; T4 A's Scald hits the disguised Zoroark and breaks the
-  // Illusion (|replace| reveal). The real Mew having genuinely appeared makes the ghost discriminator
-  // clean: [Zoroark, Mew] once each = clean, two entries normalizing to "Mew" = ghost duplicate.
+  // At equal levels without preview, the two teammates switch directly into each other. The reveal
+  // pins the last appearance so the earlier Night Slash and Water Gun can also be attributed.
   illusion: {
     // run WITHOUT Team Preview so the disguised Zoroark leads as a lone "Mew" (roster length 1 < max 2)
     // instead of being pre-seeded [Zoroark, Mew] at preview -- this makes syncBattle's reveal-time ghost
@@ -234,6 +228,7 @@ const scenarios = {
     plannedTurns: [
       { a: 'Recover', b: 'Night Slash' }, // disguised Zoroark ("Mew") deals damage; A doesn't hit it -> no reveal yet
       { a: 'Recover', b: 'Switch' }, // disguised Zoroark switches OUT -> real Mew switches IN (genuine Mew |switch|, still disguised, no reveal)
+      { a: 'Recover', b: 'Water Gun' },
       { a: 'Recover', b: 'Switch' }, // real Mew switches OUT -> Zoroark back IN, re-disguised as "Mew"
       { a: 'Scald', b: 'Recover' }, // A's Scald hits the disguised Zoroark -> |replace| reveal (after the real Mew already appeared)
       { a: 'Recover', b: 'Recover' }, // settle turn: let the Calcdex re-sync after the reveal so the panel label resolves
@@ -1898,6 +1893,8 @@ const snapshotBattle = async (page, battleId) => page.evaluate(({ roomId, realSp
           opponentRoster = (opponentPlayer?.pokemon || []).map((mon) => ({
             speciesForme: mon?.speciesForme ?? null,
             calcdexId: mon?.calcdexId ?? null,
+            inferenceMoves: (calcdexState.hackmonsInference?.[mon?.calcdexId]?.estimate?.matches || [])
+              .map(({ turn, moveName }) => [turn, moveName]),
             // slice 8 probe: what the panel ASSERTS about a Hackmons mon whose ability/item nothing
             // has revealed. `ability`/`item` are the game-revealed values; `dirtyAbility`/`dirtyItem`
             // are the guesses (sanitizePokemon()'s first-dex-ability default, or a preset's).
@@ -2734,50 +2731,16 @@ try {
   }
 
   if (scenarioName === 'illusion') {
-    // GB2: a Zoroark disguised as its Mew teammate takes/deals damage while disguised, then is
-    // revealed via |replace|. The disguised-stint damage events (Night Slash by Zoroark, Scald into
-    // Zoroark) must NOT land on any innocent (non-Zoroark) opponent panel -- they must be either
-    // remapped onto the revealed Zoroark's panel or quarantined (dropped into ignoredCount).
-    const disguisedMoveNames = new Set(['Night Slash', 'Scald']);
-    const panels = finalSnapshot?.allPanels || [];
-    const panelsWithDisguised = panels.filter((panel) => (panel.moves || []).some((move) => disguisedMoveNames.has(move)));
-    const zoroarkPanelsWithDisguised = panelsWithDisguised.filter((panel) => (panel.label || '').includes('Zoroark'));
-    const innocentPanelsWithDisguised = panelsWithDisguised.filter((panel) => !(panel.label || '').includes('Zoroark'));
-    const totalIgnored = panels.reduce((sum, panel) => sum + (panel.ignoredCount || 0), 0);
-    const remappedToZoroark = zoroarkPanelsWithDisguised.length > 0;
-    const quarantined = totalIgnored > 0;
-
-    const illusionCheck = {
-      panels,
-      remappedToZoroark,
-      quarantined,
-      innocentPanelsWithDisguised,
-    };
+    const roster = finalSnapshot.opponentRoster || [];
+    const evidence = roster.map(({ speciesForme, inferenceMoves }) => [speciesForme, inferenceMoves])
+      .sort(([first], [second]) => first.localeCompare(second));
+    const expected = [['Mew', [[3, 'Water Gun']]], ['Zoroark', [[1, 'Night Slash'], [5, 'Scald']]]];
 
     console.log('Illusion attribution check:');
-    console.log(JSON.stringify(illusionCheck, null, 2));
+    console.log(JSON.stringify(evidence, null, 2));
 
-    console.log('Opponent Calcdex roster dump:');
-    console.log(JSON.stringify(finalSnapshot.opponentRoster, null, 2));
-    if (finalSnapshot.opponentRosterError) {
-      console.log('Opponent Calcdex roster dump error:', finalSnapshot.opponentRosterError);
-    }
-
-    // printed DIAGNOSTIC only (never thrown): true iff two roster entries share a normalized
-    // speciesForme -- the ghost-duplicate discriminator the architect reads (GCR-R3). A clean roster
-    // is [Zoroark, Mew] once each (false); a ghost is two entries normalizing to "Mew" (true).
-    const rosterFormes = (finalSnapshot.opponentRoster || [])
-      .map((mon) => (mon?.speciesForme || '').toLowerCase().replace(/[^a-z0-9]+/g, ''))
-      .filter(Boolean);
-    const duplicateSpeciesForme = new Set(rosterFormes).size < rosterFormes.length;
-    console.log('Opponent Calcdex roster duplicateSpeciesForme:', duplicateSpeciesForme);
-
-    if (innocentPanelsWithDisguised.length) {
-      throw new Error(`Illusion damage was attributed to an innocent teammate panel: ${JSON.stringify(illusionCheck, null, 2)}`);
-    }
-
-    if (!remappedToZoroark && !quarantined) {
-      throw new Error(`Illusion damage was neither remapped to Zoroark nor quarantined: ${JSON.stringify(illusionCheck, null, 2)}`);
+    if (finalSnapshot.opponentRosterError || JSON.stringify(evidence) !== JSON.stringify(expected)) {
+      throw new Error(`Unexpected Illusion attribution: ${finalSnapshot.opponentRosterError || JSON.stringify(evidence)}`);
     }
   }
 } finally {

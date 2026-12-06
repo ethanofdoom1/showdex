@@ -1418,7 +1418,7 @@ export const syncBattle = createAsyncThunk<CalcdexBattleState, SyncBattlePayload
   if (!isInferenceFormat(battleState.format)) {
     battleState.hackmonsInference = null;
   } else if (stepQueueLength > (battleState.battleStepQueueLength || 0) || !battleState.hackmonsInference) {
-    battleState.hackmonsInference = syncHackmonsInference(battleState, battle.stepQueue || []);
+    battleState.hackmonsInference = syncHackmonsInference(battleState, battle.stepQueue || [], myPokemon);
     traceHackmonsLatency('inferenceSynced', { battleId, stepQueueLength });
   }
 

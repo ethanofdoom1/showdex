@@ -335,6 +335,7 @@ export const HackmonsSpreadEstimate = ({
       )}
 
       <div className={styles.meta}>
+        {inference.suspectedIllusion && <div>Possible Illusion. Evidence withheld until the identity is clear.</div>}
         {modeledEvents} modeled damage event{modeledEvents === 1 ? '' : 's'}
         {outlierEvents ? `, ${outlierEvents} outlier${outlierEvents === 1 ? '' : 's'}` : ''}
         {inference.ignoredEventCount ? `, ${inference.ignoredEventCount} unsupported ignored` : ''}

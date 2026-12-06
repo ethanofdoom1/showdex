@@ -1,4 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import {
+ describe, expect, it, vi,
+} from 'vitest';
 import { parseHackmonsInferenceEvents } from './parseStepQueue';
 
 describe('parseHackmonsInferenceEvents()', () => {
@@ -726,5 +728,150 @@ describe('parseHackmonsInferenceEvents()', () => {
     ]);
 
     expect(hits).toEqual([[1, true, 'p1bweezing'], [2, false, null]]);
+  });
+});
+
+describe('Illusion evidence', () => {
+  const hit = (turn: number, attacker: string, move: string, hp: number) => [
+    `|turn|${turn}`,
+    `|move|p2a: ${attacker}|${move}|p1a: Vaporeon`,
+    `|-damage|p1a: Vaporeon|${hp}/100`,
+  ];
+
+  it('checks native Hackmons Cup levels even without Team Preview', () => {
+    const mew = {
+      name: 'Mew',
+      baseSpecies: 'Mew',
+      baseStats: {
+ hp: 100, atk: 100, def: 100, spa: 100, spd: 100, spe: 100,
+},
+    };
+    vi.stubGlobal('Dex', { forGen: () => ({ species: { get: () => mew } }) });
+
+    try {
+      const parseLevel = (tier: string, level: number, rules: string[] = []) => parseHackmonsInferenceEvents([
+        `|tier|${tier}`,
+        ...rules,
+        `|switch|p2a: Mew|Mew, L${level}|100/100`,
+      ]).pendingIllusionSlots;
+
+      expect(parseLevel('[Gen 9] Hackmons Cup', 68)).toEqual([]);
+      expect(parseLevel('[Gen 9] Hackmons Cup', 74)).toEqual(['p2a']);
+      expect(parseLevel('[Gen 9] Pure Hackmons', 74)).toEqual([]);
+      expect(parseLevel('[Gen 9] Hackmons Cup', 74, ['|rule|Illusion Level Mod: Illusion masks levels']))
+        .toEqual([]);
+
+      const levelOverride = ['|tier|[Gen 9] Hackmons Cup', '|switch|p2a: Mew|Mew, L50|100/100'];
+
+      expect(parseHackmonsInferenceEvents(levelOverride, undefined, [{ details: 'Mew, L50' }]).pendingIllusionSlots)
+        .toEqual([]);
+      expect(parseHackmonsInferenceEvents([
+        ...levelOverride,
+        '|switch|p1a: Mew|Mew, L50|100/100',
+        '|-ability|p1a: Mew|Pressure',
+      ]).pendingIllusionSlots).toEqual([]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('withholds the mismatched preview level and assigns both earlier stints on reveal', () => {
+    const original = [
+      '|teamsize|p2|2',
+      '|poke|p2|Zoroark, L74',
+      '|poke|p2|Mew, L68',
+      '|switch|p1a: Vaporeon|Vaporeon, L72|100/100',
+      '|switch|p2a: Mew|Mew, L74|100/100',
+      ...hit(1, 'Mew', 'Night Slash', 85),
+    ];
+    const before = parseHackmonsInferenceEvents(original, 'different-level-illusion');
+
+    expect(before.events).toHaveLength(0);
+    expect(before.pendingIllusionSlots).toEqual(['p2a']);
+
+    const revealed = [
+      ...original,
+      '|switch|p2a: Mew|Mew, L68|100/100',
+      '|-ability|p2a: Mew|Pressure',
+      ...hit(2, 'Mew', 'Psyshock', 75),
+      '|switch|p2a: Mew|Mew, L74|100/100',
+      ...hit(3, 'Mew', 'Night Slash', 55),
+      '|-boost|p2a: Mew|atk|2',
+      '|move|p1a: Vaporeon|Scald|p2a: Mew',
+      '|-damage|p2a: Mew|80/100',
+      '|replace|p2a: Zoroark|Zoroark, L74',
+      '|-end|p2a: Zoroark|Illusion',
+      ...hit(4, 'Zoroark', 'Night Slash', 30),
+      '|move|p1a: Vaporeon|Scald|p2a: Zoroark',
+      '|-damage|p2a: Zoroark|65/100',
+    ];
+    const after = parseHackmonsInferenceEvents(revealed, 'different-level-illusion');
+
+    expect(after).toEqual(parseHackmonsInferenceEvents(revealed));
+    expect(after.pendingIllusionSlots).toEqual([]);
+    expect(after.events.filter((event) => event.eventType !== 'speed')).toMatchObject([
+      { attackerName: 'Zoroark', attackerSnapshot: { revealedAbility: 'Illusion' } },
+      { attackerName: 'Mew', attackerSnapshot: { revealedAbility: 'Pressure' } },
+      { attackerName: 'Zoroark', attackerSnapshot: { revealedAbility: 'Illusion' } },
+      {
+ defenderName: 'Zoroark', defenderBoosts: { atk: 2 }, startHp: 100, endHp: 80,
+},
+      { attackerName: 'Zoroark', attackerBoosts: { atk: 2 } },
+      {
+ defenderName: 'Zoroark', defenderBoosts: { atk: 2 }, startHp: 80, endHp: 65,
+},
+    ]);
+    expect(after.events.find((event) => event.eventType === 'speed' && event.turn === 3)).toMatchObject({
+      attackerName: 'Zoroark', defenderName: 'Vaporeon',
+    });
+  });
+
+  it('alternates equal-level identities when two teammates switched directly into one another', () => {
+    const { events } = parseHackmonsInferenceEvents([
+      '|teamsize|p2|2',
+      '|switch|p1a: Vaporeon|Vaporeon|100/100',
+      '|switch|p2a: Mew|Mew|100/100',
+      ...hit(1, 'Mew', 'Night Slash', 85),
+      '|switch|p2a: Mew|Mew|100/100',
+      ...hit(2, 'Mew', 'Psyshock', 75),
+      '|switch|p2a: Mew|Mew|100/100',
+      ...hit(3, 'Mew', 'Night Slash', 55),
+      '|replace|p2a: Zoroark|Zoroark',
+      '|-end|p2a: Zoroark|Illusion',
+    ]);
+
+    expect(events.map((event) => [event.attackerName, event.moveName])).toEqual([
+      ['Zoroark', 'Night Slash'], ['Mew', 'Psyshock'], ['Zoroark', 'Night Slash'],
+    ]);
+  });
+
+  it('keeps confirmed genuine hits and withholds an ambiguous same-level appearance', () => {
+    const prefix = [
+      '|teamsize|p2|6',
+      '|switch|p1a: Vaporeon|Vaporeon|100/100',
+      '|switch|p2a: Mew|Mew|100/100',
+      ...hit(1, 'Mew', 'Night Slash', 85),
+      '|switch|p2a: Raichu|Raichu|100/100',
+      '|switch|p2a: Mew|Mew|100/100',
+      '|-ability|p2a: Mew|Pressure',
+      ...hit(2, 'Mew', 'Psyshock', 75),
+      '|switch|p2a: Raichu|Raichu|100/100',
+      '|switch|p2a: Mew|Mew|100/100',
+      ...hit(3, 'Mew', 'Night Slash', 55),
+    ];
+    const before = parseHackmonsInferenceEvents(prefix, 'unresolved-illusion');
+
+    expect(before.events.map((event) => event.attackerName)).toEqual(['Mew', 'Mew', 'Mew']);
+
+    const after = parseHackmonsInferenceEvents([
+      ...prefix,
+      '|replace|p2a: Zoroark|Zoroark',
+      '|-end|p2a: Zoroark|Illusion',
+    ], 'unresolved-illusion');
+
+    expect(after.events.map((event) => [event.attackerName, event.turn])).toEqual([
+      ['Mew', 2], ['Zoroark', 3],
+    ]);
+    expect(after.ignoredEventCount).toBe(1);
   });
 });

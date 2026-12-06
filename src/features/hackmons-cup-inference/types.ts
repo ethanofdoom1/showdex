@@ -454,15 +454,6 @@ export interface HackmonsInferenceEvent {
   rawLine: string;
 }
 
-export interface HackmonsIllusionReveal {
-  slot: string;
-  revealedName: string;
-  revealedId: string;
-  revealedSpecies: string;
-  turn: number;
-  revealedStint: number;
-}
-
 export interface HackmonsDamageMatch {
   eventId: string;
   turn: number;
@@ -552,6 +543,7 @@ export interface HackmonsInferenceState {
   ignoredEventCount: number;
   assumptions: HackmonsInferenceAssumptions;
   updatedTurn?: number;
+  suspectedIllusion?: boolean;
 
   /**
    * Human-readable Speed bounds derived from observed turn order, e.g. `'Outsped Vaporeon (Spe ≥ 167)'`.
