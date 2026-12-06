@@ -2499,6 +2499,10 @@ const eventHasPriorityMismatch = (
   state: CalcdexBattleState,
   event: HackmonsInferenceEvent,
 ): boolean => {
+  if (event.residualEffect) {
+    return false;
+  }
+
   const faster = eventMovePriority(state, event, 'faster');
   const slower = eventMovePriority(state, event, 'slower');
 
@@ -2525,6 +2529,7 @@ const knownAbilitySpeedMultiplier = (
   status: Showdown.PokemonStatus | '',
   snapshot?: HackmonsInferencePokemonSnapshot,
   gen?: number,
+  residualEffect?: string,
 ): number => {
   const umbrella = formatId(pokemon?.dirtyItem ?? pokemon?.item) === 'utilityumbrella';
 
@@ -2532,8 +2537,9 @@ const knownAbilitySpeedMultiplier = (
     case 'unburden': return (snapshot?.unburdenActive ?? snapshot?.itemLost) ? 2 : 1;
     case 'swiftswim': return !umbrella && ['Rain', 'Heavy Rain'].includes(field?.weather) ? 2 : 1;
     case 'chlorophyll': return !umbrella && ['Sun', 'Harsh Sunshine'].includes(field?.weather) ? 2 : 1;
-    case 'sandrush': return field?.weather === 'Sand' ? 2 : 1;
-    case 'slushrush': return ['Hail', 'Snow'].includes(field?.weather) ? 2 : 1;
+    // A participant chipped by its weather cannot also get the immune ability's Speed boost.
+    case 'sandrush': return field?.weather === 'Sand' && residualEffect !== 'Sandstorm' ? 2 : 1;
+    case 'slushrush': return ['Hail', 'Snow'].includes(field?.weather) && residualEffect !== 'Hail' ? 2 : 1;
     case 'surgesurfer': return field?.terrain === 'Electric' ? 2 : 1;
     // x1.5 with any status, and paralysis no longer slows it (cancelling what applySpeedModifiers() applies)
     case 'quickfeet': return status === 'par' ? 1.5 / paralysisSpeedFactor(gen) : status ? 1.5 : 1;
@@ -2625,7 +2631,7 @@ const resolveOtherSpeed = (
   const otherStatus = relation === 'attacker' ? event.defenderStatus : event.attackerStatus;
   const otherBoosts = relation === 'attacker' ? event.defenderBoosts : event.attackerBoosts;
   const otherMultiplier = otherItemSpeedMultiplier
-    * knownAbilitySpeedMultiplier(context.otherPokemon, event.field, otherStatus, otherSnapshot, context.gen)
+    * knownAbilitySpeedMultiplier(context.otherPokemon, event.field, otherStatus, otherSnapshot, context.gen, event.residualEffect)
     * (context.otherAbilitySuppressed ? 1 : observedSpeedMultiplier(otherSnapshot))
     * (otherSide?.isTailwind ? 2 : 1);
 
@@ -2661,7 +2667,9 @@ const resolveCandidateSpeed = (
   );
   const candidateMultiplier = (context.candidateAbilitySuppressed ? 1 : modifierOverride?.speedMultiplier || 1)
     * (modifierOverride?.item ? knownItemSpeedMultiplier(overrideItem) : context.candidateItemSpeedMultiplier)
-    * (abilityHolder ? knownAbilitySpeedMultiplier(abilityHolder, event.field, candidateStatus, candidateSnapshot, context.gen) : 1)
+    * (abilityHolder
+      ? knownAbilitySpeedMultiplier(abilityHolder, event.field, candidateStatus, candidateSnapshot, context.gen, event.residualEffect)
+      : 1)
     * (context.candidateAbilitySuppressed ? 1 : observedSpeedMultiplier(candidateSnapshot))
     * (candidateSide?.isTailwind ? 2 : 1);
   return relation === 'attacker'
@@ -4320,6 +4328,8 @@ const speedModifierClassesForTrigger = (
         event.field,
         event.attackerStatus,
         event.attackerSnapshot,
+        context.gen,
+        event.residualEffect,
       ) > 1;
     })
   )) : []),
@@ -4874,6 +4884,7 @@ function searchBestCandidates(
 }
 
 interface SpeedObservation {
+  residualEffect?: string;
   relation: 'attacker' | 'defender';
   otherName: string;
   bound: number | null;
@@ -4940,6 +4951,7 @@ const describeSpeedBound = (
     observations.push({
       relation: faster ? 'attacker' : 'defender',
       otherName: otherName || 'opponent',
+      residualEffect: event.residualEffect,
       swapped: swappedSpeeds,
       bound: fixedSpeed == null ? null : (
         faster ? firstRawSpeedAtLeast(event, context, fixedSpeed, adoptedOverride)
@@ -4965,12 +4977,16 @@ const describeSpeedBound = (
 
   if (lowerBounds.length) {
     const tightest = lowerBounds.reduce((best, o) => (o.bound > best.bound ? o : best));
-    notes.push(`${tightest.swapped ? 'Speed Swap with' : 'Outsped'} ${tightest.otherName} (Spe ≥ ${tightest.bound})`);
+    const source = tightest.residualEffect ? ` via ${tightest.residualEffect}` : '';
+
+    notes.push(`${tightest.swapped ? 'Speed Swap with' : 'Outsped'} ${tightest.otherName} (Spe ≥ ${tightest.bound})${source}`);
   }
 
   if (upperBounds.length) {
     const tightest = upperBounds.reduce((best, o) => (o.bound < best.bound ? o : best));
-    notes.push(`${tightest.swapped ? 'Speed Swap with' : 'Outsped by'} ${tightest.otherName} (Spe ≤ ${tightest.bound})`);
+    const source = tightest.residualEffect ? ` via ${tightest.residualEffect}` : '';
+
+    notes.push(`${tightest.swapped ? 'Speed Swap with' : 'Outsped by'} ${tightest.otherName} (Spe ≤ ${tightest.bound})${source}`);
   }
 
   const seenNonNumeric = new Set<string>();

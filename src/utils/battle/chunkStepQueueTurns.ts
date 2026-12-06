@@ -25,6 +25,7 @@ const IgnoredSteps: string[] = [
  */
 export const chunkStepQueueTurns = (
   stepQueue: string[],
+  keepUpkeep = false,
 ): string[][] => {
   if (!stepQueue?.length) {
     return [];
@@ -37,7 +38,7 @@ export const chunkStepQueueTurns = (
       output.push([]);
     }
 
-    if (!step || IgnoredSteps.includes(step)) {
+    if (!step || (!keepUpkeep && IgnoredSteps.includes(step))) {
       return;
     }
 

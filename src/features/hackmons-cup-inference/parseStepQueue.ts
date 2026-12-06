@@ -161,6 +161,10 @@ const turnHistoryPowerDoubled = (
   }
 };
 
+type SpeedOrderParticipant = Pick<PendingMove,
+| 'attackerSlot' | 'attackerId' | 'attackerKey' | 'attackerName' | 'attackerStint'
+| 'orderForced' | 'transformed'> & Partial<Pick<PendingMove, 'moveName' | 'boosts' | 'status'>> & { residualItem?: string; };
+
 interface SpeedOrderContext {
   trickRoom: boolean;
   tailwind: Set<CalcdexPlayerKey>;
@@ -598,67 +602,145 @@ const processChunk = (
       pendingDamageEvents.clear();
     };
 
+    const captureSpeedOrder = (): SpeedOrderContext => ({
+      trickRoom: state.trickRoomActive,
+      tailwind: new Set(tailwindState),
+      field: cloneFieldSnapshot(fieldState),
+      boosts: new Map([...boostState].map(([id, boosts]) => [id, cloneBoosts(boosts)])),
+      status: new Map(statusState),
+      pokemon: new Map([...pokemonState.keys()].map((id) => [id, {
+        ...getPokemonSnapshot(pokemonState, id),
+        itemEpoch: itemEpochState.get(id),
+      }])),
+    });
+
+    const recordSpeedOrder = (
+      first: SpeedOrderParticipant,
+      second: SpeedOrderParticipant,
+      context: SpeedOrderContext,
+      residualEffect?: string,
+    ) => {
+      if (first.attackerId === second.attackerId) return;
+
+      const trickRoom = !!context?.trickRoom;
+      // Every consumer reads the attacker as the faster participant, including under Trick Room.
+      const [faster, slower] = trickRoom ? [second, first] : [first, second];
+      const boostsOf = (mon: SpeedOrderParticipant) => (
+        !residualEffect && mon === first ? mon.boosts : context?.boosts.get(mon.attackerId)
+      );
+      const statusOf = (mon: SpeedOrderParticipant) => (
+        !residualEffect && mon === first ? mon.status : context?.status.get(mon.attackerId) ?? mon.status
+      );
+      const snapshotOf = (mon: SpeedOrderParticipant) => ({
+        ...clonePokemonSnapshot(context?.pokemon.get(mon.attackerId)),
+        ...(mon.residualItem ? { itemConfirmed: true, revealedItem: mon.residualItem, heldItem: mon.residualItem } : null),
+      });
+      const fasterSnapshot = snapshotOf(faster);
+      const slowerSnapshot = snapshotOf(slower);
+      const reciprocalSwap = fasterSnapshot.speedSource === slower.attackerId
+        && slowerSnapshot.speedSource === faster.attackerId;
+      const source = residualEffect ? `residual:${formatId(residualEffect)}`
+        : `${formatId(faster.moveName)}:${formatId(slower.moveName)}`;
+
+      events.push({
+        eventType: 'speed',
+        id: `${turnNumber}:speed:${faster.attackerId}:${slower.attackerId}:${source}`,
+        turn: turnNumber,
+        attackerSlot: faster.attackerSlot,
+        attackerId: faster.attackerId,
+        attackerKey: faster.attackerKey,
+        defenderSlot: slower.attackerSlot,
+        defenderId: slower.attackerId,
+        defenderKey: slower.attackerKey,
+        attackerName: faster.attackerName,
+        defenderName: slower.attackerName,
+        moveName: faster.moveName,
+        slowerMoveName: slower.moveName,
+        residualEffect,
+        attackerStint: faster.attackerStint,
+        defenderStint: slower.attackerStint,
+        speedOrderSuppressed: !context
+          || !!faster.orderForced || !!slower.orderForced
+          || !!faster.transformed || !!slower.transformed
+          || (!!(fasterSnapshot.speedSource || slowerSnapshot.speedSource) && !reciprocalSwap),
+        trickRoom: trickRoom || undefined,
+        attackerBoosts: cloneBoosts(boostsOf(faster)),
+        defenderBoosts: cloneBoosts(boostsOf(slower)),
+        attackerStatus: statusOf(faster),
+        defenderStatus: statusOf(slower),
+        attackerSide: { isTailwind: !!faster.attackerKey && !!context?.tailwind.has(faster.attackerKey) },
+        defenderSide: { isTailwind: !!slower.attackerKey && !!context?.tailwind.has(slower.attackerKey) },
+        field: cloneFieldSnapshot(context?.field || fieldState),
+        attackerSnapshot: fasterSnapshot,
+        defenderSnapshot: slowerSnapshot,
+        rawLine: residualEffect ? `|speed|${faster.attackerName}|${residualEffect}|${slower.attackerName}`
+          : `|speed|${faster.attackerName}|${faster.moveName}|${slower.attackerName}|${slower.moveName}`,
+      });
+    };
+
     const flushSpeedOrderEvents = () => {
       const activeMoves = moveOrder.filter((move) => !!move.attackerId && !!move.moveName);
 
       for (let i = 0; i < activeMoves.length - 1; i++) {
-        const firstMove = activeMoves[i];
-        const secondMove = activeMoves[i + 1];
+        const first = activeMoves[i];
+        // Gen 8+ re-sorts after each action. Earlier generations fix move order at turn start.
+        const context = state.gen && state.gen <= 7 ? activeMoves[0].orderContext : first.orderContext;
 
-        if (firstMove.attackerId === secondMove.attackerId) {
-          continue;
-        }
-
-        // gen 8+ re-sorts the queue after every action, so the pair's order was decided when its first
-        // mover was picked; through gen 7 the whole turn's order was fixed at its start
-        const context = state.gen && state.gen <= 7 ? activeMoves[0].orderContext : firstMove.orderContext;
-        const trickRoom = !!context?.trickRoom;
-        // under Trick Room the first mover is the SLOWER one: swapped here, every consumer keeps
-        // reading "attacker outsped defender"
-        const [fasterMove, slowerMove] = trickRoom ? [secondMove, firstMove] : [firstMove, secondMove];
-        const boostsOf = (move: PendingMove) => (move === firstMove ? move.boosts : context?.boosts.get(move.attackerId));
-        const statusOf = (move: PendingMove) => (move === firstMove ? move.status : context?.status.get(move.attackerId) ?? move.status);
-        const snapshotOf = (move: PendingMove) => clonePokemonSnapshot(context?.pokemon.get(move.attackerId));
-        const fasterSnapshot = snapshotOf(fasterMove);
-        const slowerSnapshot = snapshotOf(slowerMove);
-        const reciprocalSwap = fasterSnapshot.speedSource === slowerMove.attackerId
-          && slowerSnapshot.speedSource === fasterMove.attackerId;
-
-        events.push({
-          eventType: 'speed',
-          id: `${turnNumber}:speed:${fasterMove.attackerId}:${slowerMove.attackerId}:${formatId(fasterMove.moveName)}:${formatId(slowerMove.moveName)}`,
-          turn: turnNumber,
-          attackerSlot: fasterMove.attackerSlot,
-          attackerId: fasterMove.attackerId,
-          attackerKey: fasterMove.attackerKey,
-          defenderSlot: slowerMove.attackerSlot,
-          defenderId: slowerMove.attackerId,
-          defenderKey: slowerMove.attackerKey,
-          attackerName: fasterMove.attackerName,
-          defenderName: slowerMove.attackerName,
-          moveName: fasterMove.moveName,
-          slowerMoveName: slowerMove.moveName,
-          attackerStint: fasterMove.attackerStint,
-          defenderStint: slowerMove.attackerStint,
-          speedOrderSuppressed: !context
-            || !!fasterMove.orderForced
-            || !!slowerMove.orderForced
-            || !!fasterMove.transformed
-            || !!slowerMove.transformed
-            || (!!(fasterSnapshot.speedSource || slowerSnapshot.speedSource) && !reciprocalSwap),
-          trickRoom: trickRoom || undefined,
-          attackerBoosts: cloneBoosts(boostsOf(fasterMove)),
-          defenderBoosts: cloneBoosts(boostsOf(slowerMove)),
-          attackerStatus: statusOf(fasterMove),
-          defenderStatus: statusOf(slowerMove),
-          attackerSide: { isTailwind: !!fasterMove.attackerKey && !!context?.tailwind.has(fasterMove.attackerKey) },
-          defenderSide: { isTailwind: !!slowerMove.attackerKey && !!context?.tailwind.has(slowerMove.attackerKey) },
-          field: cloneFieldSnapshot(context?.field || fieldState),
-          attackerSnapshot: fasterSnapshot,
-          defenderSnapshot: slowerSnapshot,
-          rawLine: `|speed|${fasterMove.attackerName}|${fasterMove.moveName}|${slowerMove.attackerName}|${slowerMove.moveName}`,
-        });
+        recordSpeedOrder(first, activeMoves[i + 1], context);
       }
+    };
+
+    let residualContext: SpeedOrderContext;
+    let residualWeather: string;
+    const residualOrders = new Map<string, SpeedOrderParticipant[]>();
+
+    const observeResidualOrder = (type: string, token: string, from: string): boolean => {
+      if (!residualContext || !from) return false;
+
+      const effect = effectId(from);
+      const item = /^item:\s*(Leftovers|Black Sludge)$/i.exec(from)?.[1];
+      let group: string;
+
+      // Distinct residual phases can fire in a fixed order regardless of the participants' Speed.
+      if (type === '-damage' && effect === residualWeather) {
+        group = effect === 'sandstorm' ? 'Sandstorm' : 'Hail';
+      } else if (state.gen >= 4) {
+        if (item && (type === '-heal' || (type === '-damage' && effect === 'blacksludge'))) {
+          group = 'Leftovers / Black Sludge';
+        } else if (type === '-heal' && effect === 'grassyterrain') {
+          group = 'Grassy Terrain';
+        } else if (type === '-damage' && (effect === 'psn' || effect === 'tox')) {
+          group = 'poison';
+        } else if (type === '-damage' && effect === 'brn') {
+          group = 'burn';
+        }
+      }
+
+      if (!group) return false;
+
+      const mon = parsePokemonToken(token);
+      const earlier = residualOrders.get(group) || [];
+
+      if (!mon.slot) return false;
+      if (earlier.some((entry) => entry.attackerId === mon.id)) return true;
+
+      const participant: SpeedOrderParticipant = {
+        attackerId: mon.id,
+        attackerKey: mon.playerKey,
+        attackerName: mon.name,
+        attackerSlot: mon.slot,
+        attackerStint: activeSlotStintState.get(mon.slot) || activeStintState.get(mon.id) || 0,
+        transformed: !!residualContext.pokemon.get(mon.id)?.transformedInto,
+        residualItem: item,
+      };
+
+      earlier.forEach((entry) => {
+        if (entry.attackerKey !== mon.playerKey) recordSpeedOrder(entry, participant, residualContext, group);
+      });
+      earlier.push(participant);
+      residualOrders.set(group, earlier);
+
+      return true;
     };
 
     // an ability revealed for the mon's current epoch, or (change) a new epoch starting with it
@@ -687,6 +769,17 @@ const processChunk = (
       const fromTag = parts.find((part) => part.startsWith('[from]'))?.replace(/^\[from\]\s*/, '') || '';
       const ofToken = parts.find((part) => part.startsWith('[of]'))?.replace(/^\[of\]\s*/, '') || '';
       const fromAbility = /^ability:\s*(.+)$/i.exec(fromTag)?.[1] || '';
+
+      // The simulator emits a bare separator before selecting residual effects and calculating their order.
+      // A separator before the timestamp begins a new batch of actions instead.
+      if (step === '|') {
+        residualContext = turnNumber && !steps[stepIndex + 1]?.startsWith('|t:|') ? captureSpeedOrder() : null;
+        residualWeather = null;
+        residualOrders.clear();
+        return;
+      }
+
+      if (['t:', 'move', 'switch', 'drag', 'upkeep', 'turn'].includes(type)) residualContext = null;
 
       if (type === 'gen') {
         state.gen = Number(parts[2]) || undefined;
@@ -795,14 +888,7 @@ const processChunk = (
           attackerStint: (attacker.slot ? activeSlotStintState.get(attacker.slot) : null) || activeStintState.get(attacker.id) || 0,
           orderForced: orderForcedIds.has(attacker.id),
           transformed: transformedState.has(attacker.id),
-          orderContext: outOfOrder ? undefined : {
-            trickRoom: state.trickRoomActive,
-            tailwind: new Set(tailwindState),
-            field: cloneFieldSnapshot(fieldState),
-            boosts: new Map([...boostState].map(([id, boosts]) => [id, cloneBoosts(boosts)])),
-            status: new Map(statusState),
-            pokemon: new Map([...pokemonState.keys()].map((id) => [id, getPokemonSnapshot(pokemonState, id)])),
-          },
+          orderContext: outOfOrder ? undefined : captureSpeedOrder(),
           lastTurnFailed: moveResultState.get(attacker.id)?.lastTurn === false,
           sideFaintedLastTurn: !!attacker.playerKey && faintedLastTurnState.has(attacker.playerKey),
           statsLoweredThisTurn: statsLoweredIds.has(attacker.id),
@@ -906,7 +992,10 @@ const processChunk = (
       }
 
       if (type === '-weather') {
-        const weather = WeatherMap[effectId(parts[2])];
+        const effect = effectId(parts[2]);
+        const weather = WeatherMap[effect];
+
+        residualWeather = parts.includes('[upkeep]') && ['sandstorm', 'hail'].includes(effect) ? effect : null;
         fieldState.weather = weather || null;
         return;
       }
@@ -1568,6 +1657,8 @@ const processChunk = (
         return;
       }
 
+      const observedResidual = observeResidualOrder(type, parts[2], fromTag);
+
       if (type === '-heal') {
         const pokemon = parsePokemonToken(parts[2]);
         const hp = parseHpToken(parts[3]);
@@ -1597,14 +1688,15 @@ const processChunk = (
       hurtIds.add(defender.id);
 
       if (from) {
-        // indirect damage (item/ability/hazards/recoil/status) -- not usable for inference, but we
-        // still track the resulting HP so the next direct hit computes the right delta
+        // Indirect damage still sets the starting HP for the next direct hit.
         if (defender.id && typeof hp.hp === 'number') {
           hpState.set(defender.id, hp.hp);
           if (typeof hp.maxhp === 'number') {
             maxHpState.set(defender.id, hp.maxhp);
           }
         }
+
+        if (observedResidual) return;
 
         // a `[from] item: X` line where the damaged mon IS the currently pending move's own attacker
         // is a self-inflicted item effect (Life Orb recoil being the common case) -- both a general
@@ -1916,7 +2008,7 @@ export const parseHackmonsInferenceEvents = (
   pendingIllusionSlots: string[];
 } => {
   const { steps, unresolvedNames, pendingSlots } = resolveIllusion(stepQueue || [], knownTeam || []);
-  const chunks = chunkStepQueueTurns(steps);
+  const chunks = chunkStepQueueTurns(steps, true);
 
   if (!chunks.length) {
     return { events: [], ignoredEventCount: 0, pendingIllusionSlots: [] };

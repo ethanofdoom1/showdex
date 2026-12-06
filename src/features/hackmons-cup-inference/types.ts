@@ -318,6 +318,7 @@ export interface HackmonsInferenceEvent {
   defenderName: string;
   moveName: MoveName;
   slowerMoveName?: MoveName;
+  residualEffect?: string;
   damage?: number;
   attackerStartHp?: number;
   attackerMaxHp?: number;

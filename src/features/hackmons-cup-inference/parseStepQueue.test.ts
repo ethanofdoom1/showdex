@@ -875,3 +875,86 @@ describe('Illusion evidence', () => {
     expect(after.ignoredEventCount).toBe(1);
   });
 });
+
+describe('residual Speed order', () => {
+  const start = [
+    '|gen|9',
+    '|switch|p1a: Vaporeon|Vaporeon|100/100',
+    '|switch|p2a: Mew|Mew|100/100',
+    '|turn|1',
+    '|',
+    '|t:|100',
+  ];
+
+  it('uses the start of upkeep for weather order, independently of move order and later boosts', () => {
+    const prefix = [
+      ...start,
+      '|move|p1a: Vaporeon|Sandstorm|p1a: Vaporeon',
+      '|-weather|Sandstorm',
+      '|move|p2a: Mew|Recover|p2a: Mew',
+      '|-sidestart|p1: Player 1|move: Tailwind',
+      '|',
+      '|-weather|Sandstorm|[upkeep]',
+      '|-damage|p2a: Mew|94/100|[from] Sandstorm',
+    ];
+    const log = [
+      ...prefix,
+      '|-boost|p1a: Vaporeon|spe|1|[from] item: Salac Berry',
+      '|-damage|p1a: Vaporeon|94/100|[from] Sandstorm',
+      '|upkeep',
+      '|turn|2',
+    ];
+    const key = 'residual-upkeep-open-chunk';
+
+    expect(parseHackmonsInferenceEvents(prefix, key).events.filter((event) => event.residualEffect)).toHaveLength(0);
+
+    const parsed = parseHackmonsInferenceEvents(log, key);
+
+    expect(parsed).toEqual(parseHackmonsInferenceEvents(log));
+    expect(parsed.events).toHaveLength(2);
+    expect(parsed.ignoredEventCount).toBe(0);
+    expect(parsed.events.find((event) => event.residualEffect)).toMatchObject({
+      eventType: 'speed',
+      residualEffect: 'Sandstorm',
+      attackerName: 'Mew',
+      defenderName: 'Vaporeon',
+      defenderBoosts: { spe: 0 },
+      defenderSide: { isTailwind: true },
+      field: { weather: 'Sand' },
+      speedOrderSuppressed: false,
+    });
+  });
+
+  it('reverses Trick Room order, compares matching residual groups, and preserves HP for direct hits', () => {
+    const { events } = parseHackmonsInferenceEvents([
+      ...start,
+      '|-fieldstart|move: Trick Room',
+      '|-weather|Hail',
+      '|move|p2a: Mew|Water Gun|p1a: Vaporeon',
+      '|-damage|p1a: Vaporeon|95/100',
+      '|',
+      '|-weather|Hail|[upkeep]',
+      '|-damage|p1a: Vaporeon|89/100|[from] Hail',
+      '|-damage|p2a: Mew|94/100|[from] Hail',
+      '|-heal|p1a: Vaporeon|97/100|[from] item: Leftovers',
+      '|-damage|p2a: Mew|82/100|[from] item: Black Sludge',
+      '|-damage|p1a: Vaporeon|91/100 brn|[from] brn',
+      '|-damage|p2a: Mew|76/100 tox|[from] psn',
+      '|upkeep',
+      '|turn|2',
+      '|move|p1a: Vaporeon|Scald|p2a: Mew',
+      '|-damage|p2a: Mew|58/100 tox',
+    ]);
+    const orders = events.filter((event) => event.residualEffect);
+
+    expect(orders.map((event) => [event.residualEffect, event.attackerName, event.defenderName, event.trickRoom]))
+      .toEqual([['Hail', 'Mew', 'Vaporeon', true], ['Leftovers / Black Sludge', 'Mew', 'Vaporeon', true]]);
+    expect(orders[1].attackerSnapshot.heldItem).toBe('Black Sludge');
+    expect(events.filter((event) => event.eventType !== 'speed')).toMatchObject([
+      { moveName: 'Water Gun', recoilObserved: false },
+      {
+ moveName: 'Scald', startHp: 76, endHp: 58, damage: 18,
+},
+    ]);
+  });
+});

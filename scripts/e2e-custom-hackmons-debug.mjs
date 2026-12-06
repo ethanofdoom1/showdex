@@ -327,6 +327,17 @@ const scenarios = {
     ],
   },
 
+  sandstormspeed: {
+    teams: {
+      a: teamA('252 HP / 252 Def / 4 SpA', 'Modest', ['Sandstorm', 'Recover'], { item: 'Lagging Tail' }),
+      b: teamB('252 HP / 252 SpA / 4 Def', 'Modest', ['Protect', 'Recover']),
+    },
+    plannedTurns: [
+      { a: 'Sandstorm', b: 'Protect' },
+      { a: 'Recover', b: 'Recover' },
+    ],
+  },
+
   // Rage Fist -> its base power scales with how many times the USER has been hit by a damaging move
   // this battle (50 * (1 + hitCounter)). Vaporeon chips Mew with Waterfall across several turns while
   // Mew Recovers, so Mew's hit counter climbs to 3, 4, then 5 by the time it fires three separate Rage
@@ -2727,6 +2738,16 @@ try {
 
     if (failedChecks.length) {
       throw new Error(`Temporary state repeated-move checks failed: ${JSON.stringify(failedChecks, null, 2)}`);
+    }
+  }
+
+  if (scenarioName === 'sandstormspeed') {
+    const expected = 'Outsped Vaporeon (Spe ≥ 166) via Sandstorm';
+
+    const { backendSpeedNotes, backendMatchCount, backendIgnoredCount } = finalSnapshot;
+
+    if (!backendSpeedNotes.includes(expected) || backendMatchCount || backendIgnoredCount) {
+      throw new Error(`Unexpected Sandstorm evidence: ${JSON.stringify({ backendSpeedNotes, backendMatchCount, backendIgnoredCount })}`);
     }
   }
 
