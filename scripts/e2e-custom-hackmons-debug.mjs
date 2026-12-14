@@ -2751,6 +2751,32 @@ try {
     }
   }
 
+  // private ledger build only (`BAYESDEX_LEDGER=true pnpm build:chrome`): press Flag in the real UI and
+  // read back what reached localStorage
+  if (process.env.LEDGER_CHECK) {
+    const page = pages[0];
+
+    // the page guard already auto-accepts dialogs (with no text), so answer the prompt in the page itself
+    await page.evaluate(() => { window.prompt = () => 'e2e flag note'; });
+    await page.getByRole('button', { name: 'Flag', exact: true }).first().click();
+    await page.waitForTimeout(500);
+
+    const stored = await page.evaluate(() => JSON.parse(window.localStorage.getItem('bayesdex-ledger-v1') || 'null'));
+    const battles = Object.values(stored?.battles || {});
+
+    console.log('Ledger check:');
+    console.log(JSON.stringify(battles.map((battle) => ({
+      battleId: battle.battleId,
+      format: battle.format,
+      logLines: battle.stepQueue.length,
+      entries: battle.entries.map(({ key, kind, note, resolvedAt }) => ({ key, kind, note, resolvedAt })),
+    })), null, 2));
+
+    if (!battles.some((battle) => battle.stepQueue.length > 10 && battle.entries.some((entry) => entry.kind === 'manual' && entry.note === 'e2e flag note'))) {
+      throw new Error('The ledger holds no manual flag with the battle log attached.');
+    }
+  }
+
   if (scenarioName === 'illusion') {
     const roster = finalSnapshot.opponentRoster || [];
     const evidence = roster.map(({ speciesForme, inferenceMoves }) => [speciesForme, inferenceMoves])
