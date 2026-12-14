@@ -439,6 +439,16 @@ Built contents will be dumped into a **`build` directory** in the project root (
 1. `cd showdex`
 2. `pnpm build:chrome` or `pnpm build:firefox` or `pnpm build:standalone`
 
+### Private field-ledger build (this fork)
+
+`BAYESDEX_LEDGER=true BUILD_SUFFIX=ledger pnpm build:chrome` adds **Flag** and **Export** buttons to the
+Estimated Spread panel and records every outlier or calc error the inference cannot explain, with the
+battle log, in `localStorage` (`bayesdex-ledger-v1`). Other builds compile it out. Press **Flag** to pin
+something you noticed by hand, **Export** to download the ledger, then `node scripts/ledger-reconcile.mjs`
+to merge the exports from `~/Downloads` into `.ledger/` and print `.ledger/report.md` (`--mark` hides
+what you have handled, `--all` shows everything again). Check the live path with
+`LEDGER_CHECK=1 SCENARIO=mixed node scripts/e2e-custom-hackmons-debug.mjs` against a ledger build.
+
 <details>
   <summary>
     &nbsp;<strong>Standalone</strong>
