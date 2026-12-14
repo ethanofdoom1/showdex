@@ -177,6 +177,65 @@ describe('parseHackmonsInferenceEvents()', () => {
     ]);
   });
 
+  describe('a Transform with one side on our team', () => {
+    const ours = [{ details: 'Ditto', ident: 'p1: Ditto', ability: 'Water Absorb' }];
+    const log = (extra: string[] = []) => [
+      '|switch|p1a: Ditto|Ditto|100/100',
+      '|switch|p2a: Vaporeon|Vaporeon|100/100',
+      '|turn|1',
+      '|move|p2a: Vaporeon|Scald|p1a: Ditto',
+      '|-damage|p1a: Ditto|80/100',
+      '|move|p1a: Ditto|Transform|p2a: Vaporeon',
+      '|-transform|p1a: Ditto|p2a: Vaporeon',
+      '|turn|2',
+      '|move|p2a: Vaporeon|Scald|p1a: Ditto',
+      '|-damage|p1a: Ditto|60/100',
+      ...extra,
+    ];
+    const targetAbility = (steps: string[], team?: typeof ours, id = 'tc') => {
+      const hits = parseHackmonsInferenceEvents(steps, id, team).events.filter((e) => e.eventType !== 'speed' && e.attackerName === 'Vaporeon');
+
+      return hits.map((hit) => [hit.attackerSnapshot?.abilityConfirmed, hit.attackerSnapshot?.revealedAbility]);
+    };
+
+    it('gives the copied mon the ability our copier now has, including for its hits before the Transform', () => {
+      expect(targetAbility(log(), ours)).toEqual([[true, 'Water Absorb'], [true, 'Water Absorb']]);
+    });
+
+    it('pins nothing without that team knowledge', () => {
+      expect(targetAbility(log())).toEqual([[false, undefined], [false, undefined]]);
+    });
+
+    it('pins nothing once our copier has switched out and lost the copy', () => {
+      const out = log(['|turn|3', '|switch|p1a: Heracross|Heracross|100/100', '|move|p2a: Vaporeon|Scald|p1a: Heracross', '|-damage|p1a: Heracross|50/100']);
+
+      expect(targetAbility(out, ours).map(([confirmed]) => confirmed)).toEqual([false, false, false]);
+    });
+
+    it('pins nothing once our copier\'s ability changed after the Transform', () => {
+      const swapped = log(['|-ability|p1a: Ditto|Mummy|[from] move: Skill Swap', '|turn|3', '|move|p2a: Vaporeon|Scald|p1a: Ditto', '|-damage|p1a: Ditto|40/100']);
+
+      expect(targetAbility(swapped, ours).map(([confirmed]) => confirmed)).toEqual([false, false, false]);
+    });
+
+    it('gives an opponent copier of our mon our mon\'s ability', () => {
+      const steps = [
+        '|switch|p1a: Vaporeon|Vaporeon|100/100',
+        '|switch|p2a: Ditto|Ditto|100/100',
+        '|turn|1',
+        '|move|p2a: Ditto|Transform|p1a: Vaporeon',
+        '|-transform|p2a: Ditto|p1a: Vaporeon',
+        '|turn|2',
+        '|move|p2a: Ditto|Scald|p1a: Vaporeon',
+        '|-damage|p1a: Vaporeon|70/100',
+      ];
+      const team = [{ details: 'Vaporeon', ident: 'p1: Vaporeon', ability: 'Water Absorb' }];
+      const hit = parseHackmonsInferenceEvents(steps, 'tc-rev', team).events.find((e) => e.eventType !== 'speed' && e.attackerName === 'Ditto');
+
+      expect(hit?.attackerSnapshot).toMatchObject({ abilityConfirmed: true, revealedAbility: 'Water Absorb' });
+    });
+  });
+
   it('keeps the status a switch-in line carries, and clears one it no longer shows', () => {
     const { events } = parseHackmonsInferenceEvents([
       '|switch|p1a: Skarmory|Skarmory, L50|100/100',

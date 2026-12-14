@@ -1,4 +1,6 @@
 import { type CalcdexBattleState, type CalcdexPlayerKey } from '@showdex/interfaces/calc';
+import { formatId } from '@showdex/utils/core';
+import { getGenDexForFormat } from '@showdex/utils/dex';
 import { parseHackmonsInferenceEvents } from './parseStepQueue';
 import { inferHackmonsSpread } from './inferHackmonsSpread';
 import { traceHackmonsLatency } from './latencyTrace';
@@ -10,7 +12,12 @@ export const syncHackmonsInference = (
   knownTeam?: Showdown.ServerPokemon[],
 ): HackmonsInferenceMap => {
   traceHackmonsLatency('parseStarted', { battleId: state.battleId, stepQueueLength: stepQueue.length });
-  const parsed = parseHackmonsInferenceEvents(stepQueue, state.battleId, knownTeam);
+  // the request's abilities are ids; the parser's ability history holds names, as the log prints them
+  const dex = getGenDexForFormat(state.format);
+  const parsed = parseHackmonsInferenceEvents(stepQueue, state.battleId, knownTeam?.map((mon) => ({
+    ...mon,
+    ability: dex?.abilities.get(formatId(mon.ability) as never)?.name || mon.ability,
+  })));
   traceHackmonsLatency('parseCompleted', { battleId: state.battleId, eventCount: parsed.events.length });
 
   const inference = inferHackmonsSpread(state, parsed.events, parsed.ignoredEventCount);

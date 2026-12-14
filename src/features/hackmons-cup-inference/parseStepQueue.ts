@@ -319,6 +319,12 @@ const parseHpToken = (token: string): { hp?: number; maxhp?: number; } => {
   };
 };
 
+interface TransformCopy {
+  // `slotStint`: the copier's slot's switch-in count then, which moves on if anything is sent into that slot
+  copier: { playerKey?: CalcdexPlayerKey; name: string; epoch: number; slot?: string; slotStint: number; };
+  target: { id: string; playerKey?: CalcdexPlayerKey; name: string; epoch: number; };
+}
+
 interface ChunkMutableState {
   boostState: Map<string, Showdown.StatsTableNoHp>;
   statusState: Map<string, Showdown.PokemonStatus | ''>;
@@ -332,6 +338,9 @@ interface ChunkMutableState {
   // mons transformed since their last switch-in, to the mon each copied: Transform copies the target's
   // actual non-HP stats (sim transformInto(): storedStats), so the copier's own spread models none of them
   transformedState: Map<string, string>;
+  // per copier, its latest Transform: who it copied and the ability epoch each side was in, so a side whose
+  // current ability we know (our own team's) can pin the other side's (see withTransformedAbilities())
+  transformCopyState: Map<string, TransformCopy>;
   activeStintState: Map<string, number>;
   activeSlotStintState: Map<string, number>;
   trickRoomActive: boolean;
@@ -377,6 +386,7 @@ const createParserState = (): ChunkMutableState => ({
   defenseCurlState: new Set(),
   dynamaxedState: new Set(),
   transformedState: new Map(),
+  transformCopyState: new Map(),
   // per-mon count of how many times it's been sent out (bumped on every switch-in) -- two of a mon's
   // moves sharing a stint but NOT sharing a moveName prove it wasn't Choice-locked during that stint
   activeStintState: new Map(),
@@ -431,6 +441,7 @@ const cloneParserState = (
   defenseCurlState: new Set(state.defenseCurlState),
   dynamaxedState: new Set(state.dynamaxedState),
   transformedState: new Map(state.transformedState),
+  transformCopyState: new Map([...state.transformCopyState]),
   activeStintState: new Map(state.activeStintState),
   activeSlotStintState: new Map(state.activeSlotStintState),
   trickRoomActive: state.trickRoomActive,
@@ -470,6 +481,7 @@ const processChunk = (
     defenseCurlState,
     dynamaxedState,
     transformedState,
+    transformCopyState,
     activeStintState,
     activeSlotStintState,
     tailwindState,
@@ -1121,6 +1133,22 @@ const processChunk = (
           abilityHistoryState.set(pokemon.id, history);
 
           const targetSnapshot = pokemonState.get(target.id);
+
+          transformCopyState.set(pokemon.id, {
+            copier: {
+              playerKey: pokemon.playerKey,
+              name: pokemon.name,
+              epoch,
+              slot: pokemon.slot,
+              slotStint: activeSlotStintState.get(pokemon.slot) || 0,
+            },
+            target: {
+              id: target.id,
+              playerKey: target.playerKey,
+              name: target.name,
+              epoch: targetSnapshot?.abilityEpoch || 0,
+            },
+          });
 
           pokemonState.set(pokemon.id, {
             ...clonePokemonSnapshot(pokemonState.get(pokemon.id)),
@@ -1998,10 +2026,54 @@ const resolveRevealedAbilities = (
   ));
 };
 
+type KnownTeamMember = Pick<Showdown.ServerPokemon, 'details'> & Partial<Pick<Showdown.ServerPokemon, 'ident' | 'ability'>>;
+
+// Transform gives the copier the target's ability, so for a Transform where one side is on OUR team the
+// request tells us the other side's ability: our current ability is the shared one, provided it hasn't
+// changed since (same ability epoch on our side) and the copier is still transformed
+const withTransformedAbilities = (
+  state: ChunkMutableState,
+  knownTeam: KnownTeamMember[],
+): Map<string, string[]> => {
+  const history = new Map([...state.abilityHistoryState].map(([id, abilities]) => [id, [...abilities]]));
+  const names = new Map(knownTeam
+    .filter((mon) => !!mon?.ident && !!mon.ability)
+    .map((mon) => [formatId(mon.ident), mon.ability] as const));
+
+  const pin = (pokemonId: string, epoch: number, ability: string) => {
+    const abilities = history.get(pokemonId) || [];
+
+    if (!abilities[epoch]) {
+      abilities[epoch] = ability;
+      history.set(pokemonId, abilities);
+    }
+  };
+
+  state.transformCopyState.forEach(({ copier, target }, copierId) => {
+    if (state.transformedState.get(copierId) !== target.id) {
+      return;
+    }
+
+    const copierKnown = names.get(formatId(`${copier.playerKey}:${copier.name}`));
+    const targetKnown = names.get(formatId(`${target.playerKey}:${target.name}`));
+
+    // benched, our copier would report its own ability again, not the copied one
+    const copierStillOut = (state.activeSlotStintState.get(copier.slot) || 0) === copier.slotStint;
+
+    if (copierKnown && copierStillOut && (state.pokemonState.get(copierId)?.abilityEpoch || 0) === copier.epoch) {
+      pin(target.id, target.epoch, copierKnown);
+    } else if (targetKnown && (state.pokemonState.get(target.id)?.abilityEpoch || 0) === target.epoch) {
+      pin(copierId, copier.epoch, targetKnown);
+    }
+  });
+
+  return names.size ? history : state.abilityHistoryState;
+};
+
 export const parseHackmonsInferenceEvents = (
   stepQueue: string[],
   battleId?: string,
-  knownTeam?: Pick<Showdown.ServerPokemon, 'details'>[],
+  knownTeam?: KnownTeamMember[],
 ): {
   events: HackmonsInferenceEvent[];
   ignoredEventCount: number;
@@ -2082,7 +2154,7 @@ export const parseHackmonsInferenceEvents = (
     : allEvents;
 
   return {
-    events: resolveRevealedAbilities(resolveSwappedItems(events, runningState.itemHistoryState), runningState.abilityHistoryState),
+    events: resolveRevealedAbilities(resolveSwappedItems(events, runningState.itemHistoryState), withTransformedAbilities(runningState, knownTeam || [])),
     ignoredEventCount: closedIgnoredCount + openIgnoredCount + allEvents.length - events.length,
     pendingIllusionSlots: pendingSlots,
   };
