@@ -249,6 +249,19 @@ const scenarios = {
     ],
   },
 
+  // OUR mon Transforms into their Mew: its moves & ability are now Mew's, so the opponent's Calcdex entry for
+  // Mew must list all four of those moves and that ability even though Mew has only shown some of them
+  transformtheirs: {
+    teams: {
+      a: teamA('252 HP / 252 Def / 4 SpA', 'Bold', ['Transform', 'Recover'], { ability: 'Water Absorb' }),
+      b: teamB('252 HP / 252 Atk / 4 Def', 'Adamant', ['Scald', 'Recover', 'Toxic', 'Ice Beam'], { ability: 'Magic Bounce' }),
+    },
+    plannedTurns: [
+      { a: 'Transform', b: 'Recover' },
+      { a: 'Recover', b: 'Recover' },
+    ],
+  },
+
   // multi-hit move -> tests per-hit damage aggregation + hit-count handling (Atk inference).
   // A only chips with Waterfall; B's multi-hit moves are disjoint from A's moves
   multihit: {
@@ -2245,18 +2258,22 @@ try {
     useTeamForNextBattle(pages[1], 'Showdex Custom B'),
   ]);
 
-  await pages[0].evaluate(
+  // VIEW_AS_P2=1: page 1 challenges, so page 0 (the viewer whose Calcdex is read) is p2 -- the challenger is p1
+  const challenger = process.env.VIEW_AS_P2 ? 1 : 0;
+  const challenged = 1 - challenger;
+
+  await pages[challenger].evaluate(
     ({ opponent, format }) => window.app.send(`/challenge ${opponent}, ${format}`),
-    { opponent: playerNames[1], format: scenario.formatSuffix ? `${formatId} ${scenario.formatSuffix}` : formatId },
+    { opponent: playerNames[challenged], format: scenario.formatSuffix ? `${formatId} ${scenario.formatSuffix}` : formatId },
   );
 
   let battleIds = await Promise.all(pages.map((page) => waitForAnyBattleRoom(page)));
 
   if (!battleIds[0] || !battleIds[1]) {
     try {
-      const acceptButton = pages[1].locator('button').filter({ hasText: /^Accept$/ }).last();
+      const acceptButton = pages[challenged].locator('button').filter({ hasText: /^Accept$/ }).last();
       await acceptButton.waitFor({ timeout: 10000 });
-      await useTeamForNextBattle(pages[1], 'Showdex Custom B');
+      await useTeamForNextBattle(pages[challenged], challenged ? 'Showdex Custom B' : 'Showdex Custom A');
       await acceptButton.click({ force: true });
     } catch (error) {
       battleIds = await Promise.all(pages.map((page) => waitForAnyBattleRoom(page, 3000)));
@@ -2803,6 +2820,19 @@ try {
 
     if (!battles.some((battle) => battle.stepQueue.length > 10 && battle.entries.some((entry) => entry.kind === 'manual' && entry.note === 'e2e flag note'))) {
       throw new Error('The ledger holds no manual flag with the battle log attached.');
+    }
+  }
+
+  if (scenarioName === 'transformtheirs') {
+    const mew = (finalSnapshot.opponentRoster || []).find((mon) => mon.speciesForme === 'Mew');
+    const observed = { moves: [...(mew?.moves || [])].sort(), ability: mew?.ability };
+    const expected = { moves: ['Ice Beam', 'Recover', 'Scald', 'Toxic'], ability: 'Magic Bounce' };
+
+    console.log('Transform theirs check:');
+    console.log(JSON.stringify({ observed, expected }, null, 2));
+
+    if (JSON.stringify(observed) !== JSON.stringify(expected)) {
+      throw new Error('The opponent Mew we copied does not list the moves and ability our transformed mon now has.');
     }
   }
 

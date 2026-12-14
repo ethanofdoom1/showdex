@@ -302,6 +302,23 @@ export const syncBattle = createAsyncThunk<CalcdexBattleState, SyncBattlePayload
     p4: null,
   });
 
+  const appliedMutations = new Set<Partial<CalcdexPokemon>>();
+
+  const applyMutation = (pokemon: CalcdexPokemon, mutation: Partial<CalcdexPokemon>) => Object.entries(mutation).forEach(([
+    key,
+    value,
+  ]) => {
+    pokemon[key] = value;
+
+    if (key === 'ability') {
+      pokemon.dirtyAbility = null;
+    }
+
+    if (key === 'revealedMoves') {
+      pokemon.moves = mergeRevealedMoves(pokemon);
+    }
+  });
+
   for (const playerKey of AllPlayerKeys) {
     // l.debug('Processing player', playerKey);
 
@@ -774,31 +791,21 @@ export const syncBattle = createAsyncThunk<CalcdexBattleState, SyncBattlePayload
       }
 
       // apply any applicable futureMutations
-      const pendingMutations = futureMutations[playerKey]?.filter((m) => (
+      const matchingMutations = futureMutations[playerKey]?.filter((m) => (
         (!!m?.calcdexId && syncedPokemon.calcdexId === m.calcdexId)
           || (!!m?.ident && syncedPokemon.ident === m.ident)
-      )).map(({
+      ));
+      const pendingMutations = matchingMutations?.map(({
         // we're removing calcdexId & ident since we know they're for this Pokemon at this point
         calcdexId: _calcdexId, // removed
         ident: _ident, // removed
         ...mutations
       }) => ({ ...mutations }));
 
+      matchingMutations?.forEach((m) => appliedMutations.add(m));
+
       if (pendingMutations?.length) {
-        pendingMutations.forEach((mutation) => Object.entries(mutation).forEach(([
-          key,
-          value,
-        ]) => {
-          syncedPokemon[key] = value;
-
-          if (key === 'ability') {
-            syncedPokemon.dirtyAbility = null;
-          }
-
-          if (key === 'revealedMoves') {
-            syncedPokemon.moves = mergeRevealedMoves(syncedPokemon);
-          }
-        }));
+        pendingMutations.forEach((mutation) => applyMutation(syncedPokemon, mutation));
 
         /* l.debug(
           'Applied pendingMutations[] for', syncedPokemon.ident,
@@ -1408,6 +1415,24 @@ export const syncBattle = createAsyncThunk<CalcdexBattleState, SyncBattlePayload
       };
     }
   }
+
+  // a mutation for a player processed BEFORE the one that made it (our p2 Pokemon transformed into their p1's)
+  // missed its turn in the loop above, so it goes onto that player's finished Pokemon now
+  AllPlayerKeys.forEach((playerKey) => {
+    futureMutations[playerKey]?.filter((m) => !appliedMutations.has(m)).forEach(({
+      calcdexId,
+      ident,
+      ...mutation
+    }) => {
+      const target = battleState[playerKey]?.pokemon?.find((p) => (
+        (!!calcdexId && p.calcdexId === calcdexId) || (!!ident && p.ident === ident)
+      ));
+
+      if (target) {
+        applyMutation(target, mutation);
+      }
+    });
+  });
 
   // now that all players were processed, recount the number of players
   // (typically required for FFA, when players 3 & 4 need to be invited, so the playerCount never updates)
