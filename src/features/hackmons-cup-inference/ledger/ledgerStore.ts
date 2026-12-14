@@ -130,7 +130,9 @@ export const flagLedger = (
     stepQueue: live?.stepQueue || battle?.stepQueue || [],
     entries: [
       ...(battle?.entries || []),
-      { ...entry, key: `manual:${now}`, kind: 'manual', firstSeen: now },
+      {
+ ...entry, key: `manual:${now}`, kind: 'manual', firstSeen: now,
+},
     ],
   };
 

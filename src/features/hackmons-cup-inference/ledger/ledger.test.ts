@@ -13,8 +13,12 @@ const inference = {
     ignoredEventCount: 0,
     assumptions: {},
     events: [
-      { id: 'e1', attackerName: 'Garchomp', defenderName: 'Mew', rawLine: '|-damage|p2a: Mew|40/100' },
-      { id: 'e2', attackerName: 'Mew', defenderName: 'Gengar', rawLine: '|-damage|p1a: Gengar|10/100' },
+      {
+ id: 'e1', attackerName: 'Garchomp', defenderName: 'Mew', rawLine: '|-damage|p2a: Mew|40/100',
+},
+      {
+ id: 'e2', attackerName: 'Mew', defenderName: 'Gengar', rawLine: '|-damage|p1a: Gengar|10/100',
+},
     ],
     estimate: {
       nature: 'Adamant',
@@ -22,11 +26,17 @@ const inference = {
       ivs: {},
       confidence: 'low',
       matches: [
-        { eventId: 'e1', turn: 2, moveName: 'Earthquake', observedDamage: 60 },
-        { eventId: 'e2', turn: 3, moveName: 'Body Slam', observedDamage: 90, error: 'calc threw' },
+        {
+ eventId: 'e1', turn: 2, moveName: 'Earthquake', observedDamage: 60,
+},
+        {
+ eventId: 'e2', turn: 3, moveName: 'Body Slam', observedDamage: 90, error: 'calc threw',
+},
       ],
       unexplainedOutliers: [
-        { eventId: 'e1', turn: 2, moveName: 'Earthquake', relation: 'defender', outlier: 'too-low', suspects: [] },
+        {
+ eventId: 'e1', turn: 2, moveName: 'Earthquake', relation: 'defender', outlier: 'too-low', suspects: [],
+},
       ],
     },
   },
@@ -56,7 +66,9 @@ describe('collectAutoEntries', () => {
 });
 
 describe('mergeAutoEntries', () => {
-  const manual: LedgerEntry = { key: 'manual:5', kind: 'manual', firstSeen: 5, note: 'speed bound wrong', detail: {} };
+  const manual: LedgerEntry = {
+ key: 'manual:5', kind: 'manual', firstSeen: 5, note: 'speed bound wrong', detail: {},
+};
 
   it('keeps firstSeen and refreshes detail while an entry still stands', () => {
     const [stored] = collectAutoEntries(inference, 100);
@@ -90,7 +102,9 @@ describe('mergeAutoEntries', () => {
 });
 
 describe('capBattles', () => {
-  const battle = (id: string, updated: number) => ({ battleId: id, format: 'f', firstSeen: 0, updated, stepQueue: [], entries: [] });
+  const battle = (id: string, updated: number) => ({
+ battleId: id, format: 'f', firstSeen: 0, updated, stepQueue: [], entries: [],
+});
   const ledger: Ledger = { version: 1, battles: { a: battle('a', 1), b: battle('b', 3), c: battle('c', 2) } };
 
   it('drops the least recently updated battles', () => {
