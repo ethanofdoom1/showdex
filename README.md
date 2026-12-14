@@ -442,9 +442,9 @@ Built contents will be dumped into a **`build` directory** in the project root (
 ### Private field-ledger build (this fork)
 
 `pnpm build:ledger:firefox` / `pnpm build:ledger:chrome` build a private variant into `dist-ledger/` (never
-`dist/`, which holds the distribution builds). It installs as a separate add-on, "Showdex (ledger)"
-(`bayesdex-ledger@private.invalid` on Firefox); run it instead of the distributed one, not alongside it,
-or both inject into the page. It adds **Flag** and **Export** buttons to the Estimated Spread panel and
+`dist/`, which holds the distribution builds). It keeps the distributed add-on's name and Firefox id, so
+installing it replaces your current Showdex rather than adding a second one (install the plain xpi from
+`dist/` to go back). It adds **Flag** and **Export** buttons to the Estimated Spread panel and
 records every outlier or calc error the inference cannot explain, with the battle log, in `localStorage`
 (`bayesdex-ledger-v1`). Press **Flag** to pin something you noticed by hand, **Export** to download the
 ledger, then `node scripts/ledger-reconcile.mjs` to merge the exports from `~/Downloads` into `.ledger/`

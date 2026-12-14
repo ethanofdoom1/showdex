@@ -417,13 +417,6 @@ const copyPatterns = [
         web_accessible_resources,
       } = parsed;
 
-      // a ledger build is a different add-on from the distributed one: a different name, and (Firefox) a
-      // different id so installing it can neither replace nor be updated over by the distribution build
-      if (finalEnv.BAYESDEX_LEDGER) {
-        parsed.name = `${parsed.name} (ledger)`;
-        applications.gecko.id = 'bayesdex-ledger@private.invalid';
-      }
-
       switch (finalEnv.BUILD_TARGET) {
         case 'chrome': {
           // set to Manifest V3 (MV3) for Chrome
