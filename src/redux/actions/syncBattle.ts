@@ -20,7 +20,7 @@ import {
   type CalcdexPokemon,
   CalcdexPlayerKeys as AllPlayerKeys,
 } from '@showdex/interfaces/calc';
-import { isInferenceFormat, syncHackmonsInference } from '@showdex/features/hackmons-cup-inference';
+import { isInferenceFormat, observeLedger, syncHackmonsInference } from '@showdex/features/hackmons-cup-inference';
 import { traceHackmonsLatency } from '@showdex/features/hackmons-cup-inference/latencyTrace';
 import { type RootState } from '@showdex/redux/store';
 import {
@@ -1420,6 +1420,7 @@ export const syncBattle = createAsyncThunk<CalcdexBattleState, SyncBattlePayload
   } else if (stepQueueLength > (battleState.battleStepQueueLength || 0) || !battleState.hackmonsInference) {
     battleState.hackmonsInference = syncHackmonsInference(battleState, battle.stepQueue || [], myPokemon);
     traceHackmonsLatency('inferenceSynced', { battleId, stepQueueLength });
+    observeLedger(battleId, battleState.format, battle.stepQueue || [], battleState.hackmonsInference);
   }
 
   // this is important, otherwise we can't ignore re-renders of the same battle state

@@ -4,6 +4,7 @@ import { Button } from '@showdex/components/ui';
 import { PokemonStatNames } from '@showdex/consts/dex';
 import { calcdexSlice, useDispatch } from '@showdex/redux/store';
 import { traceHackmonsLatency } from '@showdex/features/hackmons-cup-inference/latencyTrace';
+import { exportLedger, flagLedger, isLedgerEnabled } from '@showdex/features/hackmons-cup-inference/ledger/ledgerStore';
 import { buildModifierSelectionPayload } from '@showdex/features/hackmons-cup-inference/modifierSelection';
 import { type HackmonsDamageMatch, type HackmonsInferredModifier } from '@showdex/features/hackmons-cup-inference/types';
 import { useCalcdexPokeContext } from '../CalcdexPokeContext';
@@ -236,6 +237,41 @@ export const HackmonsSpreadEstimate = ({
     });
   };
 
+  // private build: pins what the user sees right now (their note, the estimate, every match and
+  // modifier) to the battle log, for `scripts/ledger-reconcile.mjs`
+  const flagForLedger = () => {
+    const note = window.prompt(`What looks wrong about ${pokemon.speciesForme}?`);
+
+    if (!note?.trim()) {
+      return;
+    }
+
+    flagLedger(state.battleId, {
+      turn: state.turn,
+      pokemonId,
+      species: pokemon.speciesForme,
+      note: note.trim(),
+      detail: {
+        estimate: {
+          nature: estimate.nature,
+          evs: estimate.evs,
+          ivs: estimate.ivs,
+          confidence: estimate.confidence,
+        },
+        matches: JSON.parse(estimateEvents),
+        modifiers: inferredModifiers.map((m) => ({
+          id: m.modifier.id,
+          adopted: m.adopted,
+          supportingEventIds: m.supportingEventIds,
+        })),
+        selectedModifierId,
+        speedNotes,
+        unexplainedOutliers,
+        ignoredEventCount: inference.ignoredEventCount || 0,
+      },
+    }, state.format);
+  };
+
   const applyModifier = (inferredModifier: typeof inferredModifiers[number]) => {
     updatePokemon(buildModifierSelectionPayload(inferredModifier), 'HackmonsSpreadEstimate:Modifier:onPress()');
     setSelectedModifierIds((selected) => ({
@@ -396,6 +432,24 @@ export const HackmonsSpreadEstimate = ({
             resetEstimate();
           }}
         />
+
+        {isLedgerEnabled() && (
+          <>
+            <Button
+              className={styles.actionButton}
+              label="Flag"
+              hoverScale={1}
+              onPress={flagForLedger}
+            />
+
+            <Button
+              className={styles.actionButton}
+              label="Export"
+              hoverScale={1}
+              onPress={exportLedger}
+            />
+          </>
+        )}
       </div>
     </section>
   );

@@ -50,6 +50,7 @@ const finalEnv = {
   BUILD_DATE: (process.env.BUILD_DATE || Date.now().toString(16)).replace(/[^a-f0-9]+/gi, '').toUpperCase(),
   BUILD_SUFFIX: sanitizeEnv(process.env.BUILD_SUFFIX),
   BUILD_TARGET: sanitizeEnv(process.env.BUILD_TARGET, buildTargets[0] || 'chrome'),
+  BAYESDEX_LEDGER: process.env.BAYESDEX_LEDGER === 'true' ? 'true' : '',
   DEV_HOSTNAME: process.env.DEV_HOSTNAME || envFile.DEV_HOSTNAME,
   DEV_PORT: process.env.DEV_PORT || envFile.DEV_PORT,
   DEV_WEBPACK_CACHE_ENABLED: process.env.DEV_WEBPACK_CACHE_ENABLED || envFile.DEV_WEBPACK_CACHE_ENABLED,
