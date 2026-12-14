@@ -153,7 +153,7 @@ export const HackmonsSpreadEstimate = ({
     updatePokemon(buildModifierSelectionPayload({
       selection: estimate.selection,
       candidateSpread: estimate,
-    }), 'HackmonsSpreadEstimate:Button~Apply:onPress()');
+    }, pokemon), 'HackmonsSpreadEstimate:Button~Apply:onPress()');
 
     setSelectedModifierIds((selected) => {
       if (!pokemonId || !(pokemonId in selected)) {
@@ -273,7 +273,7 @@ export const HackmonsSpreadEstimate = ({
   };
 
   const applyModifier = (inferredModifier: typeof inferredModifiers[number]) => {
-    updatePokemon(buildModifierSelectionPayload(inferredModifier), 'HackmonsSpreadEstimate:Modifier:onPress()');
+    updatePokemon(buildModifierSelectionPayload(inferredModifier, pokemon), 'HackmonsSpreadEstimate:Modifier:onPress()');
     setSelectedModifierIds((selected) => ({
       ...selected,
       ...(pokemonId ? { [pokemonId]: inferredModifier.modifier.id } : null),

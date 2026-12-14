@@ -41,6 +41,7 @@ import {
   type ObservedDamagePmfEntry,
 } from './damageLikelihood';
 import { NoAbility, isInferenceFormat } from './isInferenceFormat';
+import { placeholderItemAtEvent } from './placeholderItem';
 import {
   type HackmonsDamageMatch,
   type HackmonsDamageOutlier,
@@ -1057,6 +1058,8 @@ const applyInferencePokemonAssumptions = (
   dirtyTypes: [],
   moveOverrides: {},
   ...(neutralizeUnconfirmedAbility ? { ability: NoAbility } : null),
+  // an unrevealed item is modelled as an inert one, not as none (see HackmonsPlaceholderItem)
+  ...(placeholderItemAtEvent(pokemon, snapshot) ? { item: placeholderItemAtEvent(pokemon, snapshot) } : null),
   ...(modifierOverride?.item ? { item: modifierOverride.item } : null),
   ...(modifierOverride?.ability ? { ability: modifierOverride.ability } : null),
 });

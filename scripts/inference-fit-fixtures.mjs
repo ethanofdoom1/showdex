@@ -1625,6 +1625,44 @@ if (MODE === 'forward') {
   ]);
 
   FAILED = results.some((result) => !result.ok);
+} else if (MODE === 'placeholderitem') {
+  // an opponent's unrevealed item is modelled as an inert berry, not as none: every Cup mon holds
+  // something, and "none" doubles Acrobatics. Mew really holds an item (Leftovers here) when it Acrobatics,
+  // so its observed damage is the undoubled roll. The client-seen Mew (source 'client', nothing revealed) must
+  // fit with no modifier; the control, whose item is known-empty (source 'server', the same state otherwise),
+  // models the doubling and so cannot fit -- without that, a pass here would say nothing.
+  const spread = { nature: 'Adamant', ivs: fullIvs, evs: stats(0, 252, 0, 0, 4, 252) };
+  const median = (rolls) => rolls[Math.floor(rolls.length / 2)];
+  const mewState = (suffix, source) => {
+    const state = createState(suffix);
+
+    return {
+      ...state,
+      p2: { ...state.p2, pokemon: state.p2.pokemon.map((mon) => ({ ...mon, source, ability: '', dirtyAbility: null, item: '', dirtyItem: null })) },
+    };
+  };
+  const events = () => [
+    damageEvent({ id: 'a0', turn: 1, moveName: 'Crunch', damage: median(forwardMoveRolls(spread, 'Crunch', 80, 'Vaporeon')) }),
+    ...[2, 3].map((turn) => damageEvent({
+      id: 'a' + turn, turn, moveName: 'Acrobatics',
+      damage: median(forwardMoveRolls(spread, 'Acrobatics', 55, 'Vaporeon', { attacker: { item: 'Leftovers' } })),
+    })),
+  ];
+  const scenario = (name, state) => {
+    const estimate = (Object.values(inferHackmonsSpread(state, events(), 0))[0] || {}).estimate || {};
+    const modifiers = (estimate.inferredModifiers || []).map((m) => m.modifier?.id + (m.adopted ? ' (adopted)' : ''));
+    const outliers = (estimate.matches || []).filter((m) => !!m.outlier).map((m) => m.moveName + ' ' + m.observedDamage + ' ' + JSON.stringify(m.rollRange));
+
+    return { name, modifiers, outliers };
+  };
+
+  const placeholder = scenario('client-seen-unknown-item', mewState('placeholder', 'client'));
+  const control = scenario('control-known-empty', mewState('control', 'server'));
+
+  results.push({ ...placeholder, ok: !placeholder.modifiers.length && !placeholder.outliers.length });
+  results.push({ ...control, ok: control.modifiers.length > 0 || control.outliers.length > 0 });
+
+  FAILED = results.some((result) => !result.ok);
 } else if (MODE === 'sweep') {
   // observation pairs proven jointly feasible + both-interior by the forward oracle (MODE=forward)
   const pairs = [[60,188],[60,192],[60,197],[60,201],[60,205],[60,210],[60,214],[63,188],[63,192],[63,197],[63,201],[63,205],[63,208],[66,188],[66,197],[66,205],[57,188],[57,197],[57,205],[70,197],[70,205],[70,214],[73,205],[73,214]];
