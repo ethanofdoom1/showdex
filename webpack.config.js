@@ -157,7 +157,8 @@ if (finalEnv.BUILD_TARGET === 'standalone') {
 }
 
 const output = {
-  path: path.join(__dirname, __DEV__ ? 'build' : 'dist', finalEnv.BUILD_TARGET),
+  // the private ledger build must never land in `dist` (the distribution builds), whatever else is set
+  path: path.join(__dirname, __DEV__ ? 'build' : (finalEnv.BAYESDEX_LEDGER ? 'dist-ledger' : 'dist'), finalEnv.BUILD_TARGET),
   filename: '[name].js',
   clean: false, // clean output.path dir before emitting files (update: cleaning it up ourselves via rimraf)
   publicPath: 'auto',
@@ -415,6 +416,13 @@ const copyPatterns = [
         permissions: matches = [],
         web_accessible_resources,
       } = parsed;
+
+      // a ledger build is a different add-on from the distributed one: a different name, and (Firefox) a
+      // different id so installing it can neither replace nor be updated over by the distribution build
+      if (finalEnv.BAYESDEX_LEDGER) {
+        parsed.name = `${parsed.name} (ledger)`;
+        applications.gecko.id = 'bayesdex-ledger@private.invalid';
+      }
 
       switch (finalEnv.BUILD_TARGET) {
         case 'chrome': {

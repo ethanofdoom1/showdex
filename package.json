@@ -67,7 +67,11 @@
     "build:firefox:re": "pnpm cache:purge && pnpm build:firefox",
     "build:standalone": "pnpm clean:prod:standalone && cross-env NODE_ENV=production BUILD_TARGET=standalone node --conditions=production ./scripts/build",
     "build:standalone:fast": "cross-env PROD_ANALYZE_BUNDLES=false pnpm build:standalone",
-    "build:standalone:re": "pnpm cache:purge && pnpm build:standalone"
+    "build:standalone:re": "pnpm cache:purge && pnpm build:standalone",
+    "build:ledger:chrome": "pnpm clean:ledger:chrome && cross-env NODE_ENV=production BUILD_TARGET=chrome BAYESDEX_LEDGER=true BUILD_SUFFIX=ledger PROD_ANALYZE_BUNDLES=false node --conditions=production ./scripts/build",
+    "build:ledger:firefox": "pnpm clean:ledger:firefox && cross-env NODE_ENV=production BUILD_TARGET=firefox BAYESDEX_LEDGER=true BUILD_SUFFIX=ledger PROD_ANALYZE_BUNDLES=false node --conditions=production ./scripts/build",
+    "clean:ledger:chrome": "rimraf ./dist-ledger/chrome ./dist-ledger/*.chrome.zip",
+    "clean:ledger:firefox": "rimraf ./dist-ledger/firefox ./dist-ledger/*.firefox.xpi"
   },
   "config": {
     "cz-customizable": {

@@ -967,6 +967,8 @@ const dismissExternalAccessPrompt = async (page) => {
 
 const resolveExtensionDir = () => {
   const candidates = [
+    // LEDGER_CHECK needs the private build, which `build:ledger:chrome` keeps out of `dist`
+    ...(process.env.LEDGER_CHECK ? [path.resolve('dist-ledger/chrome')] : []),
     path.resolve('dist/chrome'),
     path.resolve('build/chrome'),
   ];
