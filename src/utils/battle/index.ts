@@ -1,4 +1,5 @@
 export * from './chunkStepQueueTurns';
+export * from './copyTransformTarget';
 export * from './cloneBattleState';
 export * from './clonePlayerSideConditions';
 export * from './countActivePlayers';

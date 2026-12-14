@@ -26,6 +26,7 @@ import { type RootState } from '@showdex/redux/store';
 import {
   cloneBattleState,
   clonePlayerSideConditions,
+  copyTransformTarget,
   countActivePlayers,
   detectAuthPlayerKeyFromBattle,
   detectBattleRules,
@@ -52,7 +53,7 @@ import {
   env,
   formatId,
 } from '@showdex/utils/core';
-import { detectLegacyGen, legalLockedFormat } from '@showdex/utils/dex';
+import { detectLegacyGen, getDexForFormat, legalLockedFormat } from '@showdex/utils/dex';
 import { logger, runtimer } from '@showdex/utils/debug';
 import { getAuthUsername } from '@showdex/utils/host';
 import { flattenAlts, getPresetFormes, getTeamSheetPresets } from '@showdex/utils/presets';
@@ -693,6 +694,21 @@ export const syncBattle = createAsyncThunk<CalcdexBattleState, SyncBattlePayload
           calcdexId: targetClientPokemon.calcdexId, // may not exist
           ident: targetClientPokemon.ident, // using this as a fallback
         };
+
+        // a Pokemon that copied one of OURS has everything we know of it: its moves, ability & stats
+        // (the stats are only the request's if that Pokemon hadn't transformed or Power Tricked itself)
+        const ownTarget = syncedPokemon.source !== 'server' && targetPlayerKey === battleState.authPlayerKey && hasMyPokemon
+          ? myPokemon.find((p) => !!p?.calcdexId && p.calcdexId === targetClientPokemon.calcdexId)
+          : null;
+
+        if (ownTarget) {
+          copyTransformTarget(
+            syncedPokemon,
+            ownTarget,
+            getDexForFormat(battleState.format),
+            !targetClientPokemon.volatiles?.transform && !targetClientPokemon.volatiles?.powertrick,
+          );
+        }
 
         // if the Pokemon is also server-sourced, we can apply some known info as revealed info of the target Pokemon
         if (syncedPokemon.source === 'server' && AllPlayerKeys.includes(targetPlayerKey)) {

@@ -235,6 +235,20 @@ const scenarios = {
     ],
   },
 
+  // an opponent mon that Transforms into OUR Vaporeon has everything we know of it: all four of its moves,
+  // its ability and its five non-HP stats (the request's stats are the ones Transform copies). The final
+  // check compares the opponent's Calcdex entry with our own mon's.
+  transformcopy: {
+    teams: {
+      a: teamA('252 HP / 252 Def / 4 SpA', 'Bold', ['Scald', 'Recover', 'Toxic', 'Ice Beam'], { ability: 'Water Absorb' }),
+      b: teamB('252 HP / 252 Atk / 4 Def', 'Adamant', ['Transform', 'Recover']),
+    },
+    plannedTurns: [
+      { a: 'Recover', b: 'Transform' },
+      { a: 'Recover', b: 'Recover' },
+    ],
+  },
+
   // multi-hit move -> tests per-hit damage aggregation + hit-count handling (Atk inference).
   // A only chips with Waterfall; B's multi-hit moves are disjoint from A's moves
   multihit: {
@@ -968,6 +982,7 @@ const dismissExternalAccessPrompt = async (page) => {
 const resolveExtensionDir = () => {
   const candidates = [
     // LEDGER_CHECK needs the private build, which `build:ledger:chrome` keeps out of `dist`
+    ...(process.env.EXTENSION_DIR ? [path.resolve(process.env.EXTENSION_DIR)] : []),
     ...(process.env.LEDGER_CHECK ? [path.resolve('dist-ledger/chrome')] : []),
     path.resolve('dist/chrome'),
     path.resolve('build/chrome'),
@@ -1876,6 +1891,7 @@ const snapshotBattle = async (page, battleId) => page.evaluate(({ roomId, realSp
   // fiber, whose memoizedProps.value.state is the CalcdexBattleState (state.opponentKey names the
   // inferred/opponent side, state[opponentKey].pokemon[] carries speciesForme + calcdexId per mon).
   let opponentRoster = null;
+  let authRoster = null;
   let opponentRosterError = null;
   let calcdexField = null;
   try {
@@ -1922,10 +1938,20 @@ const snapshotBattle = async (page, battleId) => page.evaluate(({ roomId, realSp
             evs: mon?.evs ?? null,
             // positive evidence that the PRESET path actually ran on this mon this run -- without it
             // a clean roster proves only that presets never loaded, not that they were suppressed
+            transformedForme: mon?.transformedForme ?? null,
+            moves: mon?.moves ?? [],
+            spreadStats: mon?.spreadStats ?? null,
             presetId: mon?.presetId ?? null,
             altAbilityCount: (mon?.altAbilities || []).length,
             altItemCount: (mon?.altItems || []).length,
             presetCount: (mon?.presets || []).length,
+          }));
+
+          authRoster = (calcdexState[calcdexState.authPlayerKey]?.pokemon || []).map((mon) => ({
+            speciesForme: mon?.speciesForme ?? null,
+            ability: mon?.ability ?? null,
+            moves: mon?.moves ?? [],
+            serverStats: mon?.serverStats ?? null,
           }));
 
           calcdexField = {
@@ -1949,6 +1975,7 @@ const snapshotBattle = async (page, battleId) => page.evaluate(({ roomId, realSp
     turn: room?.battle?.turn || null,
     allPanels,
     opponentRoster,
+    authRoster,
     opponentRosterError,
     calcdexField,
     requestType: room?.request?.requestType || null,
@@ -2776,6 +2803,32 @@ try {
 
     if (!battles.some((battle) => battle.stepQueue.length > 10 && battle.entries.some((entry) => entry.kind === 'manual' && entry.note === 'e2e flag note'))) {
       throw new Error('The ledger holds no manual flag with the battle log attached.');
+    }
+  }
+
+  if (scenarioName === 'transformcopy') {
+    const copier = (finalSnapshot.opponentRoster || []).find((mon) => mon.transformedForme);
+    const own = (finalSnapshot.authRoster || []).find((mon) => mon.speciesForme === 'Vaporeon');
+    const statsOf = (stats) => ['atk', 'def', 'spa', 'spd', 'spe'].map((stat) => stats?.[stat]);
+    const observed = {
+      transformedForme: copier?.transformedForme,
+      moves: [...(copier?.moves || [])].sort(),
+      ability: copier?.ability,
+      stats: statsOf(copier?.spreadStats),
+    };
+    const expected = {
+      transformedForme: 'Vaporeon',
+      moves: [...(own?.moves || [])].sort(),
+      ability: own?.ability,
+      stats: statsOf(own?.serverStats),
+    };
+
+    console.log('Transform copy check:');
+    console.log(JSON.stringify({ observed, expected }, null, 2));
+
+    if (!copier || !own || expected.moves.length !== 4 || !expected.stats.every(Number.isFinite)
+      || JSON.stringify(observed) !== JSON.stringify(expected)) {
+      throw new Error('The opponent mon that transformed into ours does not carry our mon\'s moves, ability and stats.');
     }
   }
 
