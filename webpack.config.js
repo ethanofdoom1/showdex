@@ -401,6 +401,12 @@ const copyPatterns = [
 
       parsed.version = finalEnv.PACKAGE_VERSION;
       parsed.description = finalEnv.PACKAGE_DESCRIPTION;
+
+      // the private ledger build stamps its description with the build id, so every rebuild's manifest differs
+      // (a loader that reloads the add-on when manifest.json changes would otherwise never see a rebuild)
+      if (finalEnv.BAYESDEX_LEDGER) {
+        parsed.description = `${parsed.description} [ledger build ${finalEnv.BUILD_DATE}]`;
+      }
       // parsed.author = { email: finalEnv.PACKAGE_AUTHOR_EMAIL };
       parsed.homepage_url = finalEnv.PACKAGE_URL;
 
