@@ -24,6 +24,7 @@ import { isInferenceFormat, observeLedger, syncHackmonsInference } from '@showde
 import { traceHackmonsLatency } from '@showdex/features/hackmons-cup-inference/latencyTrace';
 import { type RootState } from '@showdex/redux/store';
 import {
+  applyPokemonMutation,
   cloneBattleState,
   clonePlayerSideConditions,
   copyTransformTarget,
@@ -36,7 +37,6 @@ import {
   detectToggledAbility,
   mapAutoBoosts,
   mapStellarMoves,
-  mergeRevealedMoves,
   parsePokemonDetails,
   sanitizePlayerSide,
   sanitizePokemon,
@@ -303,21 +303,6 @@ export const syncBattle = createAsyncThunk<CalcdexBattleState, SyncBattlePayload
   });
 
   const appliedMutations = new Set<Partial<CalcdexPokemon>>();
-
-  const applyMutation = (pokemon: CalcdexPokemon, mutation: Partial<CalcdexPokemon>) => Object.entries(mutation).forEach(([
-    key,
-    value,
-  ]) => {
-    pokemon[key] = value;
-
-    if (key === 'ability') {
-      pokemon.dirtyAbility = null;
-    }
-
-    if (key === 'revealedMoves') {
-      pokemon.moves = mergeRevealedMoves(pokemon);
-    }
-  });
 
   for (const playerKey of AllPlayerKeys) {
     // l.debug('Processing player', playerKey);
@@ -805,7 +790,7 @@ export const syncBattle = createAsyncThunk<CalcdexBattleState, SyncBattlePayload
       matchingMutations?.forEach((m) => appliedMutations.add(m));
 
       if (pendingMutations?.length) {
-        pendingMutations.forEach((mutation) => applyMutation(syncedPokemon, mutation));
+        pendingMutations.forEach((mutation) => applyPokemonMutation(syncedPokemon, mutation));
 
         /* l.debug(
           'Applied pendingMutations[] for', syncedPokemon.ident,
@@ -1429,7 +1414,7 @@ export const syncBattle = createAsyncThunk<CalcdexBattleState, SyncBattlePayload
       ));
 
       if (target) {
-        applyMutation(target, mutation);
+        applyPokemonMutation(target, mutation);
       }
     });
   });
