@@ -162,3 +162,9 @@
   border: 1px solid color.alpha(colors.$gray, 0.28);
   border-radius: 4px;
 }
+
+.ledgerStatus {
+  align-self: center;
+  opacity: 0.6;
+  font-size: 0.85em;
+}

@@ -8,6 +8,10 @@ import {
 } from 'vitest';
 import { type HackmonsInferenceMap } from '../types';
 
+const saveAs = vi.hoisted(() => vi.fn());
+
+vi.mock('file-saver', () => ({ default: { saveAs } }));
+
 // the store keeps a battle's log in localStorage; a stubbed one is all it needs to run here
 describe('the field ledger store', () => {
   const storage = new Map<string, string>();
@@ -61,5 +65,22 @@ describe('the field ledger store', () => {
     });
     expect(read()?.ownTeam).toEqual(team);
     expect(read()?.entries).toHaveLength(2);
+  });
+
+  it('downloads the ledger itself once, when a battle that has entries ends', () => {
+    const log = ['|gen|9', '|turn|2'];
+
+    saveAs.mockClear();
+    store.observeLedger('battle-x', 'gen9hackmonscup', log, {} as HackmonsInferenceMap);
+    expect(saveAs).not.toHaveBeenCalled();
+
+    store.observeLedger('battle-x', 'gen9hackmonscup', [...log, '|win|someone'], {} as HackmonsInferenceMap);
+    store.observeLedger('battle-x', 'gen9hackmonscup', [...log, '|win|someone', '|raw|rating'], {} as HackmonsInferenceMap);
+    expect(saveAs).toHaveBeenCalledTimes(1);
+    expect(saveAs.mock.calls[0][1]).toMatch(/^bayesdex-ledger-.*\.json$/);
+
+    // a battle that ends with nothing unexplained and no flag leaves no file behind
+    store.observeLedger('battle-clean', 'gen9hackmonscup', [...log, '|win|someone'], {} as HackmonsInferenceMap);
+    expect(saveAs).toHaveBeenCalledTimes(1);
   });
 });

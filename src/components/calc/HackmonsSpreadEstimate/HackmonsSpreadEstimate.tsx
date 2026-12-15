@@ -4,7 +4,12 @@ import { Button } from '@showdex/components/ui';
 import { PokemonStatNames } from '@showdex/consts/dex';
 import { calcdexSlice, useDispatch } from '@showdex/redux/store';
 import { traceHackmonsLatency } from '@showdex/features/hackmons-cup-inference/latencyTrace';
-import { exportLedger, flagLedger, isLedgerEnabled } from '@showdex/features/hackmons-cup-inference/ledger/ledgerStore';
+import {
+  exportLedger,
+  flagLedger,
+  getLedgerSinkStatus,
+  isLedgerEnabled,
+} from '@showdex/features/hackmons-cup-inference/ledger/ledgerStore';
 import { buildModifierSelectionPayload } from '@showdex/features/hackmons-cup-inference/modifierSelection';
 import { type HackmonsDamageMatch, type HackmonsInferredModifier } from '@showdex/features/hackmons-cup-inference/types';
 import { useCalcdexPokeContext } from '../CalcdexPokeContext';
@@ -448,6 +453,13 @@ export const HackmonsSpreadEstimate = ({
               hoverScale={1}
               onPress={exportLedger}
             />
+
+            <span
+              className={styles.ledgerStatus}
+              title="When a battle ends with something unexplained or flagged, the ledger downloads itself; `pnpm ledger:report` then picks it up from Downloads. With `pnpm ledger:serve` running (if your browser lets the page reach it) battles are also saved to .ledger/ as you play."
+            >
+              {getLedgerSinkStatus() === 'synced' ? 'ledger: saved to repo' : 'ledger: saves at battle end'}
+            </span>
           </>
         )}
       </div>

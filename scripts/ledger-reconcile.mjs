@@ -2,6 +2,7 @@
  * Reconciles the private build's field ledger.
  *
  *   node scripts/ledger-reconcile.mjs [export.json ...] [--mark] [--all]
+ *   node scripts/ledger-reconcile.mjs --prune [--days=14]   (--prune-dry-run lists first)
  *
  * With no files it ingests `~/Downloads/bayesdex-ledger-*.json`. Everything is merged idempotently into
  * `.ledger/ledger.json` (per battle the newest log wins; entries union by key), so re-ingesting an export
@@ -12,27 +13,66 @@
  *   - automatic entries a later sync explained (`resolved`), counted only: the system worked there.
  * Each battle's log is written to `.ledger/logs/<battleId>.log` (one protocol line per line) for replay.
  * `--mark` records every listed entry as reviewed so the next run shows only new ones; `--all` ignores that.
+ * `--prune` deletes battles (and their log files) that have nothing left to review -- every entry reviewed or
+ * explained by a later sync -- and are at least `--days` old. Anything unreviewed is kept however old.
+ * The build downloads the ledger by itself when a battle with entries ends; those files are merged and then moved
+ * from Downloads into `.ledger/imported/` (`--prune` clears the old ones). `ledger-sink.mjs` can also receive
+ * battles live where the browser lets the page reach it.
  */
-import { mkdirSync, readFileSync, readdirSync, writeFileSync, existsSync } from 'node:fs';
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import {
+  defaultDir,
+  mergeBattles,
+  openLedger,
+  pruneLedger,
+  readJson,
+  saveLedger,
+  writeBattleFiles,
+} from './lib/ledger-files.mjs';
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const dir = process.env.LEDGER_DIR || path.join(root, '.ledger');
-const masterPath = path.join(dir, 'ledger.json');
+const dir = process.env.LEDGER_DIR || defaultDir;
 const reviewedPath = path.join(dir, 'reviewed.json');
 
 const args = process.argv.slice(2);
-const flags = new Set(args.filter((a) => a.startsWith('--')));
+const flags = new Set(args.filter((a) => a.startsWith('--') && !/^--days=/.test(a)));
 const files = args.filter((a) => !a.startsWith('--'));
+const daysArg = args.find((a) => /^--days=/.test(a))?.split('=')[1];
+const days = daysArg !== undefined && Number.isFinite(Number(daysArg)) ? Number(daysArg) : 14;
 
-mkdirSync(path.join(dir, 'logs'), { recursive: true });
+if (flags.has('--help')) {
+  console.log(readFileSync(fileURLToPath(import.meta.url), 'utf8').split('*/')[0]);
+  process.exit(0);
+}
 
-const readJson = (p, fallback) => (existsSync(p) ? JSON.parse(readFileSync(p, 'utf8')) : fallback);
+const ledger = openLedger(dir);
+const { master } = ledger;
 
-if (!files.length) {
-  const downloads = path.join(os.homedir(), 'Downloads');
+if (flags.has('--prune') || flags.has('--prune-dry-run')) {
+  const result = pruneLedger(ledger, { days, dryRun: flags.has('--prune-dry-run') });
+
+  console.log(`${flags.has('--prune-dry-run') ? 'would remove' : 'removed'} ${result.battles.length} battles older than ${days} days with nothing left to review, ${result.files.length} orphaned log files, and ${result.imported.length} imported exports`);
+  result.battles.forEach((id) => console.log(`  ${id}`));
+  process.exit(0);
+}
+
+// exports the build downloads by itself (and Export clicks) are filed into `.ledger/imported/` once merged,
+// so Downloads does not pile up and a later run never has to re-read them
+const fromDownloads = !files.length;
+const downloads = process.env.LEDGER_DOWNLOADS || path.join(os.homedir(), 'Downloads');
+
+if (fromDownloads) {
 
   if (existsSync(downloads)) {
     readdirSync(downloads)
@@ -42,8 +82,6 @@ if (!files.length) {
   }
 }
 
-const master = readJson(masterPath, { version: 1, battles: {} });
-
 for (const file of files) {
   const incoming = readJson(file, null);
 
@@ -52,23 +90,27 @@ for (const file of files) {
     continue;
   }
 
-  for (const [id, theirs] of Object.entries(incoming.battles)) {
-    const ours = master.battles[id];
-
-    if (!ours) {
-      master.battles[id] = theirs;
-      continue;
-    }
-
-    const [older, newer] = ours.updated <= theirs.updated ? [ours, theirs] : [theirs, ours];
-    const byKey = new Map(older.entries.map((e) => [e.key, e]));
-
-    newer.entries.forEach((e) => byKey.set(e.key, e));
-    master.battles[id] = { ...newer, firstSeen: Math.min(ours.firstSeen, theirs.firstSeen), entries: [...byKey.values()] };
-  }
+  mergeBattles(master, incoming);
 }
 
-writeFileSync(masterPath, JSON.stringify(master));
+saveLedger(ledger);
+
+if (fromDownloads && files.length) {
+  const imported = path.join(dir, 'imported');
+
+  mkdirSync(imported, { recursive: true });
+  files.forEach((file) => {
+    const target = path.join(imported, path.basename(file));
+
+    try {
+      renameSync(file, target);
+    } catch {
+      // another volume: copy it in, and only then remove the original
+      copyFileSync(file, target);
+      rmSync(file);
+    }
+  });
+}
 
 const reviewed = new Set(readJson(reviewedPath, []));
 const showAll = flags.has('--all');
@@ -103,10 +145,7 @@ let resolvedCount = 0;
 const groups = new Map();
 
 for (const battle of Object.values(master.battles).sort((a, b) => a.updated - b.updated)) {
-  writeFileSync(path.join(dir, 'logs', `${battle.battleId}.log`), `${battle.stepQueue.join('\n')}\n`);
-  if (battle.ownTeam?.length) {
-    writeFileSync(path.join(dir, 'logs', `${battle.battleId}.team.json`), `${JSON.stringify(battle.ownTeam, null, 2)}\n`);
-  }
+  writeBattleFiles(dir, battle);
 
   const fresh = battle.entries.filter((e) => showAll || !reviewed.has(`${battle.battleId}|${e.key}`));
   const manual = fresh.filter((e) => e.kind === 'manual');

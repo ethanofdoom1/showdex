@@ -14,11 +14,16 @@ import {
 export const isLedgerEnabled = (): boolean => process.env.BAYESDEX_LEDGER === 'true';
 
 const STORAGE_KEY = 'bayesdex-ledger-v1';
+// `pnpm ledger:serve` (scripts/ledger-sink.mjs): loopback only, and optional -- without it the ledger stays here
+const SINK_URL = 'http://127.0.0.1:7788/ledger';
+const SINK_RETRY_MS = 30_000;
 const MAX_BATTLES = 20;
 const PERSIST_DELAY_MS = 1500;
 
 // the newest log per battle, kept in memory even before the battle has an entry: a manual flag needs
 // the log from before it existed
+const autoExported = new Map<string, number>();
+
 const liveLogs = new Map<string, { format: string; stepQueue: string[]; ownTeam?: Record<string, unknown>[]; }>();
 
 const load = (): Ledger => {
@@ -44,6 +49,49 @@ const current = (): Ledger => {
   return ledger;
 };
 
+export type LedgerSinkStatus = 'idle' | 'synced' | 'offline';
+
+// battle id -> the `updated` the sink has not yet accepted; a battle changed while a send is in flight stays here
+const unsent = new Map<string, number>();
+let sinkStatus: LedgerSinkStatus = 'idle';
+let sinkSending = false;
+let sinkRetryAt = 0;
+
+/** Whether the last attempt to hand battles to the local sink worked, for the panel's label. */
+export const getLedgerSinkStatus = (): LedgerSinkStatus => sinkStatus;
+
+const pushToSink = async (force = false): Promise<void> => {
+  if (!unsent.size || sinkSending || (!force && Date.now() < sinkRetryAt)) {
+    return;
+  }
+
+  const sending = new Map(unsent);
+  const battles = Object.fromEntries([...sending.keys()].map((id) => [id, current().battles[id]]).filter(([, battle]) => !!battle));
+
+  sinkSending = true;
+
+  try {
+    // text/plain keeps this a simple request: no CORS preflight for a page talking to loopback
+    const response = await fetch(SINK_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ version: 1, battles }) });
+
+    if (!response.ok) {
+      throw new Error(`sink answered ${response.status}`);
+    }
+
+    sending.forEach((updated, id) => {
+      if (unsent.get(id) === updated) {
+        unsent.delete(id);
+      }
+    });
+    sinkStatus = 'synced';
+  } catch {
+    sinkStatus = 'offline';
+    sinkRetryAt = Date.now() + SINK_RETRY_MS;
+  } finally {
+    sinkSending = false;
+  }
+};
+
 const persist = (): void => {
   clearTimeout(persistTimer);
   persistTimer = null;
@@ -55,6 +103,7 @@ const persist = (): void => {
 
     try {
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(ledger));
+      void pushToSink();
 
       return;
     } catch {
@@ -67,6 +116,16 @@ const schedulePersist = (): void => {
   if (persistTimer === null) {
     persistTimer = setTimeout(persist, PERSIST_DELAY_MS);
   }
+};
+
+/** Downloads the whole ledger as one JSON file for `scripts/ledger-reconcile.mjs`. */
+export const exportLedger = (): void => {
+  persist();
+
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  const payload = JSON.stringify({ ...current(), exportedAt: Date.now() });
+
+  FileSaver.saveAs(new Blob([payload], { type: 'application/json' }), `bayesdex-ledger-${stamp}.json`);
 };
 
 /**
@@ -104,7 +163,18 @@ export const observeLedger = (
     entries: mergeAutoEntries(battle?.entries || [], auto, now),
   };
 
+  unsent.set(battleId, now);
   schedulePersist();
+
+  // the battle just ended with something worth reconciling: hand it over without a click. The file holds the
+  // whole ledger, so a missed one is covered by the next (reconcile merges them idempotently)
+  const over = stepQueue.some((line) => line.startsWith('|win|') || line.startsWith('|tie'));
+  const { entries } = current().battles[battleId];
+
+  if (over && entries.length && autoExported.get(battleId) !== entries.length) {
+    autoExported.set(battleId, entries.length);
+    exportLedger();
+  }
 };
 
 /**
@@ -139,15 +209,8 @@ export const flagLedger = (
     ],
   };
 
+  unsent.set(battleId, now);
   persist();
-};
-
-/** Downloads the whole ledger as one JSON file for `scripts/ledger-reconcile.mjs`. */
-export const exportLedger = (): void => {
-  persist();
-
-  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-  const payload = JSON.stringify({ ...current(), exportedAt: Date.now() });
-
-  FileSaver.saveAs(new Blob([payload], { type: 'application/json' }), `bayesdex-ledger-${stamp}.json`);
+  // a flag is the thing worth having right away, so it does not wait out a failed attempt's pause
+  void pushToSink(true);
 };
