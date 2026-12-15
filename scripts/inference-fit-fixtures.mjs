@@ -1693,6 +1693,40 @@ if (MODE === 'forward') {
   results.push({ ...control, ok: control.modifiers.length > 0 || control.outliers.length > 0 });
 
   FAILED = results.some((result) => !result.ok);
+} else if (MODE === 'speedtie') {
+  // Showdown breaks an exact Speed tie by coin flip, so one mon can move first one turn and second the next.
+  // Reported from a real battle: Conkeldurr moved after Nuzleaf on turn 10, then first on turn 11 (KOing it
+  // before it acted, so no second move to pair it with). Together that pins an exact tie. The known mon's Speed
+  // is set to a value Mew can reach (250), so the tie is attainable; the control has only the first order and
+  // so is a one-sided bound, not a tie.
+  const known = { Vaporeon: 250 };
+  const tieState = (suffix) => {
+    const state = createState(suffix);
+
+    return {
+      ...state,
+      p1: { ...state.p1, pokemon: state.p1.pokemon.map((mon) => ({ ...mon, serverStats: { ...calcPokemonSpreadStats(state.format, mon), spe: known[mon.speciesForme] || 1 } })) },
+      p2: { ...state.p2, pokemon: state.p2.pokemon.map((mon) => ({ ...mon, ability: '', dirtyAbility: null, item: '', dirtyItem: null })) },
+    };
+  };
+  // Mew moved after Vaporeon on turn 1; on turn 2 Vaporeon was KO'd by Mew before acting (no Vaporeon move)
+  const behind = { ...speedEvent({ id: 'b1', turn: 1 }), attackerKey: 'p1', defenderKey: 'p2', attackerId: 'p1a: Vaporeon', defenderId: 'p2a: Mew', attackerName: 'p1: Vaporeon', defenderName: 'p2: Mew', moveName: 'Waterfall', slowerMoveName: 'Body Slam' };
+  const ahead = { ...speedEvent({ id: 'a2', turn: 2 }), slowerMoveName: undefined };
+  const noteOf = (name, events) => {
+    const mon = Object.values(inferHackmonsSpread(tieState(name), events, 0))[0] || {};
+    const estimate = mon.estimate || {};
+
+    return { name, notes: mon.speedNotes || [], modifiers: (estimate.inferredModifiers || []).map((m) => m.modifier?.id), outliers: (estimate.matches || []).filter((m) => !!m.outlier).length };
+  };
+
+  const bodySlam = damageEvent({ id: 'bs', turn: 1, moveName: 'Body Slam', damage: 70, target: 'Vaporeon' });
+  const tied = noteOf('both-directions', [bodySlam, behind, ahead]);
+  const control = noteOf('control-one-direction', [bodySlam, behind]);
+
+  results.push({ ...tied, ok: tied.notes.some((n) => /^Tied with (p1: )?Vaporeon \(Spe = 250\)$/.test(n)) && !tied.modifiers.length });
+  results.push({ ...control, ok: control.notes.length === 1 && /^Outsped by (p1: )?Vaporeon \(Spe ≤ 250\)$/.test(control.notes[0]) });
+
+  FAILED = results.some((result) => !result.ok);
 } else if (MODE === 'sweep') {
   // observation pairs proven jointly feasible + both-interior by the forward oracle (MODE=forward)
   const pairs = [[60,188],[60,192],[60,197],[60,201],[60,205],[60,210],[60,214],[63,188],[63,192],[63,197],[63,201],[63,205],[63,208],[66,188],[66,197],[66,205],[57,188],[57,197],[57,205],[70,197],[70,205],[70,214],[73,205],[73,214]];

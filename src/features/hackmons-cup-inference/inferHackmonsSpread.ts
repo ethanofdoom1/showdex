@@ -2426,6 +2426,12 @@ const eventMovePriority = (
   side: 'faster' | 'slower',
 ): { priority: number; raisable: boolean; } => {
   const moveName = side === 'faster' ? event.moveName : event.slowerMoveName;
+
+  // a mon KO'd before it acted never showed its move: a plain priority-0 one is the best guess
+  if (!moveName) {
+    return { priority: 0, raisable: false };
+  }
+
   const move = getGenDexForFormat(state.format)?.moves.get(formatId(moveName) as never) as {
     priority?: number;
     category?: Showdown.MoveCategory;
@@ -2496,7 +2502,7 @@ const movesLastInBracket = (
     ) as ItemName;
   const item = formatId(activeSpeedItem(heldItem, ability, event.field, snapshot, state.gen));
   const moveName = side === 'faster' ? event.moveName : event.slowerMoveName;
-  const status = (getGenDexForFormat(state.format)?.moves.get(formatId(moveName) as never) as { category?: string; })?.category === 'Status';
+  const status = !!moveName && (getGenDexForFormat(state.format)?.moves.get(formatId(moveName) as never) as { category?: string; })?.category === 'Status';
 
   return ability === 'stall'
     || (ability === 'myceliummight' && status)
@@ -4991,18 +4997,25 @@ const describeSpeedBound = (
     notes.push(`${adoptedSpeedModifier.representative} assumed`);
   }
 
-  if (lowerBounds.length) {
-    const tightest = lowerBounds.reduce((best, o) => (o.bound > best.bound ? o : best));
-    const source = tightest.residualEffect ? ` via ${tightest.residualEffect}` : '';
+  const tightestLower = lowerBounds.length ? lowerBounds.reduce((best, o) => (o.bound > best.bound ? o : best)) : null;
+  const tightestUpper = upperBounds.length ? upperBounds.reduce((best, o) => (o.bound < best.bound ? o : best)) : null;
 
-    notes.push(`${tightest.swapped ? 'Speed Swap with' : 'Outsped'} ${tightest.otherName} (Spe ≥ ${tightest.bound})${source}`);
-  }
+  // observed both ahead of and behind the same Speed: only an exact tie (broken by coin flip) does that
+  if (tightestLower && tightestUpper && tightestLower.bound === tightestUpper.bound
+    && !tightestLower.swapped && !tightestUpper.swapped) {
+    notes.push(`Tied with ${tightestLower.otherName === tightestUpper.otherName ? tightestLower.otherName : `${tightestLower.otherName} / ${tightestUpper.otherName}`} (Spe = ${tightestLower.bound})`);
+  } else {
+    if (tightestLower) {
+      const source = tightestLower.residualEffect ? ` via ${tightestLower.residualEffect}` : '';
 
-  if (upperBounds.length) {
-    const tightest = upperBounds.reduce((best, o) => (o.bound < best.bound ? o : best));
-    const source = tightest.residualEffect ? ` via ${tightest.residualEffect}` : '';
+      notes.push(`${tightestLower.swapped ? 'Speed Swap with' : 'Outsped'} ${tightestLower.otherName} (Spe ≥ ${tightestLower.bound})${source}`);
+    }
 
-    notes.push(`${tightest.swapped ? 'Speed Swap with' : 'Outsped by'} ${tightest.otherName} (Spe ≤ ${tightest.bound})${source}`);
+    if (tightestUpper) {
+      const source = tightestUpper.residualEffect ? ` via ${tightestUpper.residualEffect}` : '';
+
+      notes.push(`${tightestUpper.swapped ? 'Speed Swap with' : 'Outsped by'} ${tightestUpper.otherName} (Spe ≤ ${tightestUpper.bound})${source}`);
+    }
   }
 
   const seenNonNumeric = new Set<string>();

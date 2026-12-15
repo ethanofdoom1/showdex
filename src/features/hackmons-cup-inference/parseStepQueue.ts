@@ -366,6 +366,8 @@ interface ChunkMutableState {
   // from the log's `|gen|N`: through gen 7 a turn's order is fixed at its start, gen 8+ re-sorts it
   gen?: number;
   freeForAll?: boolean;
+  // `|gametype|singles`: the only shape where a mon KO'd before it acted lets the order be read off
+  singles?: boolean;
 }
 
 const createParserState = (): ChunkMutableState => ({
@@ -458,6 +460,7 @@ const cloneParserState = (
   abilityHistoryState: new Map([...state.abilityHistoryState].map(([id, abilities]) => [id, [...abilities]])),
   gen: state.gen,
   freeForAll: state.freeForAll,
+  singles: state.singles,
 });
 
 // processes a single turn-chunk against the running (mutable) parser state, returning just that
@@ -691,8 +694,13 @@ const processChunk = (
       });
     };
 
+    // a mon KO'd by a move before it could act, with the move that did it: the KO means the attacker went first
+    const preemptedOrders: [PendingMove, SpeedOrderParticipant][] = [];
+
     const flushSpeedOrderEvents = () => {
       const activeMoves = moveOrder.filter((move) => !!move.attackerId && !!move.moveName);
+
+      preemptedOrders.forEach(([first, second]) => recordSpeedOrder(first, second, first.orderContext));
 
       for (let i = 0; i < activeMoves.length - 1; i++) {
         const first = activeMoves[i];
@@ -814,6 +822,7 @@ const processChunk = (
 
       if (type === 'gametype') {
         state.freeForAll = parts[2] === 'freeforall';
+        state.singles = parts[2] === 'singles';
 
         return;
       }
@@ -1110,6 +1119,34 @@ const processChunk = (
         if (pokemon.playerKey) {
           faintState.set(pokemon.playerKey, (faintState.get(pokemon.playerKey) || 0) + 1);
           faintedThisTurnState.add(pokemon.playerKey);
+        }
+
+        // A mon KO'd by a hit before acting still had an order: its action never ran, so the log has no
+        // line to pair with the attacker's -- but had it been slower-or-tied, it would have moved first.
+        // Only readable when nothing but Speed could have kept it from moving: singles, and the victim neither
+        // switched, nor acted (a `cant` counts), nor can sleep/freeze have stopped it. Its chosen move is unknown,
+        // so a negative-priority choice is a leftover the speed likelihood's contamination term covers;
+        // Pursuit hits a mon that is leaving, ahead of it whatever the Speeds.
+        const attackerEntry = moveOrder.filter((move) => !!move.attackerId && !!move.moveName && move.attackerKey !== pokemon.playerKey).at(-1);
+        const victimStatus = statusState.get(pokemon.id);
+
+        if (
+          state.singles && !state.freeForAll && turnNumber && !residualContext
+          && pokemon.id && attackerEntry?.orderContext
+          && formatId(attackerEntry.moveName) !== 'pursuit'
+          && !actedIds.has(pokemon.id) && !switchedInIds.has(pokemon.id)
+          && !moveOrder.some((move) => move.attackerKey === pokemon.playerKey)
+          && victimStatus !== 'slp' && victimStatus !== 'frz'
+          && [...pendingDamageEvents.values()].some((e) => e.defenderId === pokemon.id && e.attackerId === attackerEntry.attackerId)
+        ) {
+          preemptedOrders.push([attackerEntry, {
+            attackerId: pokemon.id,
+            attackerKey: pokemon.playerKey,
+            attackerName: pokemon.name,
+            attackerSlot: pokemon.slot,
+            attackerStint: (pokemon.slot ? activeSlotStintState.get(pokemon.slot) : null) || activeStintState.get(pokemon.id) || 0,
+            transformed: !!attackerEntry.orderContext.pokemon.get(pokemon.id)?.transformedInto,
+          }]);
         }
 
         return;

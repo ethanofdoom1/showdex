@@ -177,6 +177,90 @@ describe('parseHackmonsInferenceEvents()', () => {
     ]);
   });
 
+  describe('a mon KO\'d before it could act (a real Hackmons Cup battle)', () => {
+    // from a field-ledger export: Nuzleaf (p2) outsped Conkeldurr on turn 10, then Conkeldurr's Horn Attack KO'd
+    // Nuzleaf before it moved on turn 11. The second order has no Nuzleaf move to pair with, yet it is Speed
+    // evidence: Conkeldurr was not behind. Together the two turns are an exact tie.
+    const header = ['|gametype|singles', '|gen|9', '|tier|[Gen 9] Hackmons Cup', '|player|p1|miltanks son|whitney|1131', '|player|p2|Night of Al Zutt|marlon|1362'];
+    const turn10 = [
+      '|switch|p1a: Wattrel|Wattrel, L84, F|100/100',
+      '|switch|p2a: Nuzleaf|Nuzleaf, L85, F|246/246',
+      '|switch|p1a: Conkeldurr|Conkeldurr, L74, M|100/100',
+      '|turn|10',
+      '|move|p2a: Nuzleaf|Thunderbolt|p1a: Conkeldurr',
+      '|-damage|p1a: Conkeldurr|77/100',
+      '|move|p1a: Conkeldurr|Belly Drum|p1a: Conkeldurr',
+      '|-damage|p1a: Conkeldurr|27/100',
+      '|-setboost|p1a: Conkeldurr|atk|6|[from] move: Belly Drum',
+      '|',
+      '|upkeep',
+    ];
+    const turn11 = [
+      '|turn|11',
+      '|move|p1a: Conkeldurr|Horn Attack|p2a: Nuzleaf',
+      '|-crit|p2a: Nuzleaf',
+      '|-damage|p2a: Nuzleaf|0 fnt',
+      '|faint|p2a: Nuzleaf',
+      '|',
+      '|upkeep',
+    ];
+    const speedEvents = (lines: string[]) => parseHackmonsInferenceEvents([...header, ...lines]).events
+      .filter((event) => event.eventType === 'speed')
+      .map((event) => `${event.turn}:${event.attackerName}>${event.defenderName}:${event.moveName || ''}/${event.slowerMoveName || ''}`);
+
+    it('reads the order as a speed event with the unseen move left blank', () => {
+      expect(speedEvents([...turn10, ...turn11])).toEqual([
+        '10:Nuzleaf>Conkeldurr:Thunderbolt/Belly Drum',
+        '11:Conkeldurr>Nuzleaf:Horn Attack/',
+      ]);
+    });
+
+    it('does nothing when the KO\'d mon had already moved (the pair is the usual one)', () => {
+      const events = speedEvents([
+        ...turn10,
+        '|turn|11',
+        '|move|p2a: Nuzleaf|Thunderbolt|p1a: Conkeldurr',
+        '|-damage|p1a: Conkeldurr|1/100',
+        '|move|p1a: Conkeldurr|Horn Attack|p2a: Nuzleaf',
+        '|-damage|p2a: Nuzleaf|0 fnt',
+        '|faint|p2a: Nuzleaf',
+        '|',
+        '|upkeep',
+      ]);
+
+      expect(events).toEqual([
+        '10:Nuzleaf>Conkeldurr:Thunderbolt/Belly Drum',
+        '11:Nuzleaf>Conkeldurr:Thunderbolt/Horn Attack',
+      ]);
+    });
+
+    it('does nothing for a victim that was asleep, was hit by Pursuit, or fainted at the end of the turn', () => {
+      const asleep = turn11.slice(0, 1).concat(['|-status|p2a: Nuzleaf|slp'], turn11.slice(1));
+      const pursuit = turn11.map((line) => line.replace('Horn Attack', 'Pursuit'));
+      const residual = [
+        '|turn|11',
+        '|move|p1a: Conkeldurr|Swords Dance|p1a: Conkeldurr',
+        '|-boost|p1a: Conkeldurr|atk|2',
+        '|',
+        '|-damage|p2a: Nuzleaf|0 fnt|[from] psn',
+        '|faint|p2a: Nuzleaf',
+        '|upkeep',
+      ];
+
+      [asleep, pursuit, residual].forEach((lines) => {
+        expect(speedEvents([...turn10, ...lines])).toEqual(['10:Nuzleaf>Conkeldurr:Thunderbolt/Belly Drum']);
+      });
+    });
+
+    it('does nothing in doubles, where the victim\'s partner could have been the one that acted', () => {
+      const doubles = parseHackmonsInferenceEvents([
+        '|gametype|doubles', ...header.slice(1), ...turn10.slice(0, 3), '|turn|10', ...turn11,
+      ]).events.filter((event) => event.eventType === 'speed');
+
+      expect(doubles).toEqual([]);
+    });
+  });
+
   it('records, per hit, the move types a Stellar Pokemon had already used (a real Hackmons Cup battle)', () => {
     // from a field-ledger export: Stunfisk-Galar terastallizes into Stellar, then Pecks Miltank four times; the
     // first Peck did 20 percent (48 of 238 HP) and the rest 10, because only the first use of a type is boosted
