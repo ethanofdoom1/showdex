@@ -1663,6 +1663,36 @@ if (MODE === 'forward') {
   results.push({ ...control, ok: control.modifiers.length > 0 || control.outliers.length > 0 });
 
   FAILED = results.some((result) => !result.ok);
+} else if (MODE === 'stellar') {
+  // a Stellar mon boosts only its first damaging use of each move type, and that use's base power is raised to
+  // at least 60 (Peck 35 -> 60, then x1.2): about double the later hits. Reported from a real battle: Stunfisk-Galar's
+  // first Peck did 20 and the next ones 10. Each hit's snapshot lists the types used BEFORE it. The control hands the
+  // same observed damage to events that all claim an earlier use, as the end-of-battle map used to, so the first
+  // hit has nothing to explain its size -- without that, a pass here would say nothing.
+  const spread = { nature: 'Adamant', ivs: fullIvs, evs: stats(0, 252, 0, 0, 4, 252) };
+  const stellar = { teraType: 'Stellar', terastallized: true };
+  const median = (rolls) => rolls[Math.floor(rolls.length / 2)];
+  const first = median(forwardMoveRolls(spread, 'Peck', 35, 'Vaporeon', { attacker: { ...stellar, stellarMoveMap: {} } }));
+  const later = median(forwardMoveRolls(spread, 'Peck', 35, 'Vaporeon', { attacker: { ...stellar, stellarMoveMap: { Flying: 'Peck' } } }));
+  const hit = (turn, damage, used) => ({
+    ...damageEvent({ id: 'p' + turn, turn, moveName: 'Peck', damage }),
+    attackerSnapshot: { terastallized: true, teraType: 'Stellar', ...(used.length ? { stellarMoves: used } : null) },
+  });
+  const scenario = (name, events) => {
+    const estimate = (Object.values(inferHackmonsSpread(createState(name), events, 0))[0] || {}).estimate || {};
+    const modifiers = (estimate.inferredModifiers || []).map((m) => m.modifier?.id + (m.adopted ? ' (adopted)' : ''));
+    const outliers = (estimate.matches || []).filter((m) => !!m.outlier).map((m) => m.moveName + ' ' + m.observedDamage + ' ' + JSON.stringify(m.rollRange));
+
+    return { name, first, later, modifiers, outliers };
+  };
+
+  const tracked = scenario('first-use-tracked', [hit(1, first, []), hit(2, later, ['Peck']), hit(3, later, ['Peck'])]);
+  const control = scenario('control-every-hit-a-repeat', [hit(1, first, ['Peck']), hit(2, later, ['Peck']), hit(3, later, ['Peck'])]);
+
+  results.push({ ...tracked, ok: first > later * 1.8 && !tracked.modifiers.length && !tracked.outliers.length });
+  results.push({ ...control, ok: control.modifiers.length > 0 || control.outliers.length > 0 });
+
+  FAILED = results.some((result) => !result.ok);
 } else if (MODE === 'sweep') {
   // observation pairs proven jointly feasible + both-interior by the forward oracle (MODE=forward)
   const pairs = [[60,188],[60,192],[60,197],[60,201],[60,205],[60,210],[60,214],[63,188],[63,192],[63,197],[63,201],[63,205],[63,208],[66,188],[66,197],[66,205],[57,188],[57,197],[57,205],[70,197],[70,205],[70,214],[73,205],[73,214]];

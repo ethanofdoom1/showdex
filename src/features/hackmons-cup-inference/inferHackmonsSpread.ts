@@ -992,6 +992,18 @@ const applyEventPokemonSnapshot = (
   // the ability it had AT the event (its epoch's reveal, before or after), not whatever it has now
   const eventAbility = (snapshot.revealedAbility as AbilityName) || null;
   const abilityId = formatId(eventAbility || pokemon.dirtyAbility || pokemon.ability);
+  // the types a Stellar Pokemon had already used AT the event, not the ones it has used by now: only the first
+  // damaging move of each type is boosted
+  const stellarMoveMap: CalcdexPokemon['stellarMoveMap'] = {};
+
+  (snapshot.stellarMoves || []).forEach((moveName) => {
+    const moveType = dex?.moves.get(formatId(moveName) as never)?.type as Showdown.TypeName;
+
+    if (moveType && !stellarMoveMap[moveType]) {
+      stellarMoveMap[moveType] = moveName as MoveName;
+    }
+  });
+
   // Protosynthesis/Quark Drive & Slow Start were on (or not) at the time of the event, whatever they are
   // now -- left to the live values, a boost active NOW was granted to every earlier hit
   const booster = PokemonBoosterAbilities.some((ability) => formatId(ability) === abilityId);
@@ -1015,6 +1027,7 @@ const applyEventPokemonSnapshot = (
     teraType: snapshot.teraType || null,
     dirtyTeraType: null,
     terastallized: !!snapshot.terastallized,
+    stellarMoveMap,
     abilityToggled,
     ...(eventAbility ? { ability: eventAbility, dirtyAbility: null } : null),
     // createSmogonPokemon() reads Power Trick off the volatiles (and Salt Cure, end-of-turn only)

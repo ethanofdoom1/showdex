@@ -250,6 +250,7 @@ const clonePokemonSnapshot = (
   typeChanged: !!snapshot?.typeChanged,
   teraType: snapshot?.teraType || null,
   terastallized: !!snapshot?.terastallized,
+  stellarMoves: snapshot?.stellarMoves?.length ? [...snapshot.stellarMoves] : undefined,
   abilityConfirmed: !!snapshot?.abilityConfirmed,
   itemConfirmed: !!snapshot?.itemConfirmed,
   revealedItem: snapshot?.revealedItem || null,
@@ -753,6 +754,18 @@ const processChunk = (
       residualOrders.set(group, earlier);
 
       return true;
+    };
+
+    // a Stellar Pokemon's damaging move uses up its type's boost for the Pokemon's later moves, never this one
+    const markStellarUse = (pokemonId: string, moveName: string) => {
+      const snapshot = pokemonState.get(pokemonId);
+
+      if (snapshot?.terastallized && snapshot.teraType === 'Stellar' && !snapshot.stellarMoves?.includes(moveName)) {
+        pokemonState.set(pokemonId, {
+          ...clonePokemonSnapshot(snapshot),
+          stellarMoves: [...(snapshot.stellarMoves || []), moveName],
+        });
+      }
     };
 
     // an ability revealed for the mon's current epoch, or (change) a new epoch starting with it
@@ -1827,6 +1840,7 @@ const processChunk = (
           // Only the two participants' raw stats are available when fitting the hit.
           || (swappedSpeed && (copyPair || speedFromOutsidePair) && ['electroball', 'gyroball'].includes(moveId))
       ) {
+        markStellarUse(pendingMove.attackerId, pendingMove.moveName);
         hpState.set(defender.id, hp.hp);
         maxHpState.set(defender.id, maxHp);
         ignoredEventCount++;
@@ -1915,6 +1929,7 @@ const processChunk = (
         });
       }
 
+      markStellarUse(pendingMove.attackerId, pendingMove.moveName);
       consumedForHit.delete(pendingMove.attackerId);
       consumedForHit.delete(defender.id);
       directHits.add(`${defender.id}|${pendingMove.attackerId}`);

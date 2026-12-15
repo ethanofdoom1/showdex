@@ -176,6 +176,13 @@ export interface HackmonsInferencePokemonSnapshot {
   terastallized?: boolean;
 
   /**
+   * The moves that had dealt damage since this Pokemon terastallized into Stellar, as of this event. Stellar
+   * boosts only the first damaging use of each move type (and raises that use's base power to at least 60),
+   * so which types were already used decides whether a hit was boosted.
+   */
+  stellarMoves?: string[];
+
+  /**
    * Whether this Pokemon's ability had been directly revealed (via a `|-ability|` log line) as of
    * this event. Abilities are random in Hackmons Cup, so an unconfirmed `pokemon.ability` is most
    * likely a preset/usage-stats guess -- inference should not let that bias damage rolls.

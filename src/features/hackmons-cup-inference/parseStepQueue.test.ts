@@ -177,6 +177,76 @@ describe('parseHackmonsInferenceEvents()', () => {
     ]);
   });
 
+  it('records, per hit, the move types a Stellar Pokemon had already used (a real Hackmons Cup battle)', () => {
+    // from a field-ledger export: Stunfisk-Galar terastallizes into Stellar, then Pecks Miltank four times; the
+    // first Peck did 20 percent (48 of 238 HP) and the rest 10, because only the first use of a type is boosted
+    const { events } = parseHackmonsInferenceEvents([
+      '|gen|9',
+      '|tier|[Gen 9] Hackmons Cup',
+      '|player|p1|W357|266|1173',
+      '|player|p2|Night of Al Zutt|marlon|1337',
+      '|switch|p2a: Miltank|Miltank, L74, F|238/238',
+      '|-damage|p2a: Miltank|199/238|[from] Spikes',
+      '|turn|26',
+      '|move|p2a: Miltank|Fusion Flare|p1a: Meditite',
+      '|-damage|p1a: Meditite|0 fnt',
+      '|faint|p1a: Meditite',
+      '|upkeep',
+      '|switch|p1a: Stunfisk|Stunfisk-Galar, L75, M|100/100',
+      '|turn|27',
+      '|-terastallize|p1a: Stunfisk|Stellar',
+      '|move|p2a: Miltank|Fusion Flare|p1a: Stunfisk',
+      '|-supereffective|p1a: Stunfisk',
+      '|-damage|p1a: Stunfisk|78/100',
+      '|move|p1a: Stunfisk|Iron Defense|p1a: Stunfisk',
+      '|-boost|p1a: Stunfisk|def|2',
+      '|upkeep',
+      '|turn|28',
+      '|move|p2a: Miltank|Fusion Flare|p1a: Stunfisk',
+      '|-supereffective|p1a: Stunfisk',
+      '|-damage|p1a: Stunfisk|58/100',
+      '|move|p1a: Stunfisk|Iron Defense|p1a: Stunfisk',
+      '|-boost|p1a: Stunfisk|def|2',
+      '|upkeep',
+      '|turn|29',
+      '|move|p2a: Miltank|Fusion Flare|p1a: Stunfisk',
+      '|-supereffective|p1a: Stunfisk',
+      '|-damage|p1a: Stunfisk|37/100',
+      '|move|p1a: Stunfisk|Peck|p2a: Miltank',
+      '|-damage|p2a: Miltank|151/238',
+      '|upkeep',
+      '|turn|30',
+      '|move|p2a: Miltank|Ingrain|p2a: Miltank',
+      '|-start|p2a: Miltank|move: Ingrain',
+      '|move|p1a: Stunfisk|Peck|p2a: Miltank',
+      '|-damage|p2a: Miltank|128/238',
+      '|-heal|p2a: Miltank|142/238|[from] Ingrain',
+      '|upkeep',
+      '|turn|31',
+      '|move|p2a: Miltank|False Surrender|p1a: Stunfisk',
+      '|-damage|p1a: Stunfisk|32/100',
+      '|move|p1a: Stunfisk|Peck|p2a: Miltank',
+      '|-damage|p2a: Miltank|121/238',
+      '|-heal|p2a: Miltank|135/238|[from] Ingrain',
+      '|upkeep',
+      '|turn|32',
+      '|move|p2a: Miltank|False Surrender|p1a: Stunfisk',
+      '|-damage|p1a: Stunfisk|27/100',
+      '|move|p1a: Stunfisk|Peck|p2a: Miltank',
+      '|-damage|p2a: Miltank|112/238',
+      '|-heal|p2a: Miltank|126/238|[from] Ingrain',
+      '|upkeep',
+      '|turn|33',
+    ], 'stellar-real-battle');
+
+    const pecks = events.filter((event) => event.eventType !== 'speed' && event.moveName === 'Peck');
+
+    expect(pecks.map((event) => event.attackerSnapshot?.terastallized)).toEqual([true, true, true, true]);
+    expect(pecks.map((event) => event.attackerSnapshot?.stellarMoves || [])).toEqual([[], ['Peck'], ['Peck'], ['Peck']]);
+    // the other Pokemon never terastallized, so none of its hits carries any
+    expect(events.filter((event) => event.attackerName === 'Miltank').every((event) => !event.attackerSnapshot?.stellarMoves)).toBe(true);
+  });
+
   describe('a Transform with one side on our team', () => {
     const ours = [{ details: 'Ditto', ident: 'p1: Ditto', ability: 'Water Absorb' }];
     const log = (extra: string[] = []) => [
