@@ -22,6 +22,21 @@ const profileDirs = {
   b: path.resolve(`.tmp/playwright-chrome-profile-hackmons-${runId}-b`),
 };
 
+// a run that was killed never reached its cleanup below; sweep what a dead process left behind
+// (each dir names its owner's pid) so profiles cannot pile up across runs
+(fs.existsSync(path.resolve('.tmp')) ? fs.readdirSync(path.resolve('.tmp')) : []).forEach((name) => {
+  const owner = /^playwright-chrome-profile-hackmons-(\d+)-\d+-[ab]$/.exec(name)?.[1];
+
+  if (!owner || Number(owner) === process.pid) return;
+
+  try {
+    process.kill(Number(owner), 0);
+  } catch (error) {
+    // ESRCH: no such process. (EPERM means it exists, so it is left alone.)
+    if (error.code === 'ESRCH') fs.rmSync(path.resolve('.tmp', name), { recursive: true, force: true });
+  }
+});
+
 // base stats for every species used across the scenarios below (needed to convert the inferred
 // IV/EV/nature back into stats for spreadVerification). All scenarios reuse Mew (opponent, inferred)
 // vs. Vaporeon (viewer, known), so the harness only needs these two.
