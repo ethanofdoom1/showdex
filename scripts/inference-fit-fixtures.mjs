@@ -1727,6 +1727,32 @@ if (MODE === 'forward') {
   results.push({ ...control, ok: control.notes.length === 1 && /^Outsped by (p1: )?Vaporeon \(Spe ≤ 250\)$/.test(control.notes[0]) });
 
   FAILED = results.some((result) => !result.ok);
+} else if (MODE === 'metronome') {
+  // the Metronome item raises damage 20% per consecutive earlier use of the same move (x2 from the fifth); the
+  // parser already counts that streak per hit as attackerMoveRepeatCount. Reported from a real battle: a
+  // Drilbur's three Vacuum Waves did 18, 21, 26 percent, and the calc allowed only 18-22 for the third.
+  const spread = { nature: 'Adamant', ivs: fullIvs, evs: stats(0, 252, 0, 0, 4, 252) };
+  const range = (item, count) => {
+    const rolls = forwardMoveRolls(spread, 'Crunch', 80, 'Vaporeon', { attacker: { item, moveRepeatCount: count } });
+
+    return [Math.min(...rolls), Math.max(...rolls)];
+  };
+  const base = range('Leftovers', 0);
+  const metronome = [0, 1, 2, 4, 5].map((count) => range('Metronome', count));
+  const ratio = (a, b) => a[1] / b[1];
+
+  results.push({ name: 'metronome-ramp-vs-no-item', base, metronome, ok:
+    metronome[0][1] === base[1]
+    && Math.abs(ratio(metronome[1], base) - 1.2) < 0.02
+    && Math.abs(ratio(metronome[2], base) - 1.4) < 0.02
+    && Math.abs(ratio(metronome[3], base) - 1.8) < 0.02
+    && Math.abs(ratio(metronome[4], base) - 2) < 0.02 });
+  // control: any other item ignores the streak
+  const other = range('Leftovers', 2);
+
+  results.push({ name: 'control-other-item-ignores-streak', other, ok: other[0] === base[0] && other[1] === base[1] });
+
+  FAILED = results.some((result) => !result.ok);
 } else if (MODE === 'sweep') {
   // observation pairs proven jointly feasible + both-interior by the forward oracle (MODE=forward)
   const pairs = [[60,188],[60,192],[60,197],[60,201],[60,205],[60,210],[60,214],[63,188],[63,192],[63,197],[63,201],[63,205],[63,208],[66,188],[66,197],[66,205],[57,188],[57,197],[57,205],[70,197],[70,205],[70,214],[73,205],[73,214]];

@@ -1,4 +1,5 @@
 import FileSaver from 'file-saver';
+import { env } from '@showdex/utils/core';
 import { type HackmonsInferenceMap } from '../types';
 import {
   type Ledger,
@@ -118,12 +119,20 @@ const schedulePersist = (): void => {
   }
 };
 
-/** Downloads the whole ledger as one JSON file for `scripts/ledger-reconcile.mjs`. */
-export const exportLedger = (): void => {
+/**
+ * Downloads the whole ledger as one JSON file for `scripts/ledger-reconcile.mjs`. The file says what made it
+ * (`trigger`: the Export button or the battle ending) and which build, so a stale install can be told apart.
+ */
+export const exportLedger = (trigger: 'manual' | 'auto' = 'manual'): void => {
   persist();
 
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-  const payload = JSON.stringify({ ...current(), exportedAt: Date.now() });
+  const payload = JSON.stringify({
+    ...current(),
+    exportedAt: Date.now(),
+    trigger,
+    build: env('build-name') || null,
+  });
 
   FileSaver.saveAs(new Blob([payload], { type: 'application/json' }), `bayesdex-ledger-${stamp}.json`);
 };
@@ -173,7 +182,7 @@ export const observeLedger = (
 
   if (over && entries.length && autoExported.get(battleId) !== entries.length) {
     autoExported.set(battleId, entries.length);
-    exportLedger();
+    exportLedger('auto');
   }
 };
 

@@ -67,7 +67,7 @@ describe('the field ledger store', () => {
     expect(read()?.entries).toHaveLength(2);
   });
 
-  it('downloads the ledger itself once, when a battle that has entries ends', () => {
+  it('downloads the ledger itself once, when a battle that has entries ends, and says so in the file', async () => {
     const log = ['|gen|9', '|turn|2'];
 
     saveAs.mockClear();
@@ -78,9 +78,16 @@ describe('the field ledger store', () => {
     store.observeLedger('battle-x', 'gen9hackmonscup', [...log, '|win|someone', '|raw|rating'], {} as HackmonsInferenceMap);
     expect(saveAs).toHaveBeenCalledTimes(1);
     expect(saveAs.mock.calls[0][1]).toMatch(/^bayesdex-ledger-.*\.json$/);
+    expect(JSON.parse(await saveAs.mock.calls[0][0].text()).trigger).toBe('auto');
+
+    store.exportLedger();
+    expect(JSON.parse(await saveAs.mock.calls[1][0].text()).trigger).toBe('manual');
+    saveAs.mockClear();
+    store.observeLedger('battle-x', 'gen9hackmonscup', [...log, '|win|someone', '|raw|rating', '|l|x'], {} as HackmonsInferenceMap);
+    expect(saveAs).not.toHaveBeenCalled();
 
     // a battle that ends with nothing unexplained and no flag leaves no file behind
     store.observeLedger('battle-clean', 'gen9hackmonscup', [...log, '|win|someone'], {} as HackmonsInferenceMap);
-    expect(saveAs).toHaveBeenCalledTimes(1);
+    expect(saveAs).not.toHaveBeenCalled();
   });
 });

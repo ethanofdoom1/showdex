@@ -1,7 +1,7 @@
 import { type AbilityName, type MoveName, Move as SmogonMove } from '@smogon/calc';
 import { MOVES } from '@smogon/calc/dist/data/moves';
 import { type CalcdexBattleField, type CalcdexMoveOverride, type CalcdexPokemon } from '@showdex/interfaces/calc';
-import { clamp } from '@showdex/utils/core';
+import { clamp, formatId } from '@showdex/utils/core';
 import {
   detectGenFromFormat,
   determineCriticalHit,
@@ -71,6 +71,12 @@ export const createSmogonMove = (
     // for moves that always crit, we need to make sure the crit doesn't apply when Z/Max'd
     isCrit: determineCriticalHit(pokemon, moveName, { format }),
   };
+
+  // the Metronome item: +20% per consecutive earlier use of the same move (x2 from the fifth), which is exactly
+  // `moveRepeatCount`. The streak is only tracked by the Hackmons inference, so live calcs see none of it.
+  if (formatId(item) === 'metronome' && pokemon.moveRepeatCount > 0) {
+    options.timesUsedWithMetronome = pokemon.moveRepeatCount;
+  }
 
   const defaultOverrides = getMoveOverrideDefaults(format, pokemon, moveName, opponentPokemon, field);
   const overrides: SmogonMoveOverrides = { ...determineMoveTargets(format, pokemon, moveName) };

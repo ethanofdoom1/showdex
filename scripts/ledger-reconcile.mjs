@@ -82,6 +82,8 @@ if (fromDownloads) {
   }
 }
 
+const provenance = [];
+
 for (const file of files) {
   const incoming = readJson(file, null);
 
@@ -91,6 +93,7 @@ for (const file of files) {
   }
 
   mergeBattles(master, incoming);
+  provenance.push(`${path.basename(file)}: ${incoming.trigger ? `${incoming.trigger} export` : 'no trigger recorded (a build from before exports said)'}, build ${incoming.build || 'unknown'}`);
 }
 
 saveLedger(ledger);
@@ -205,6 +208,13 @@ for (const battle of Object.values(master.battles).sort((a, b) => a.updated - b.
 const header = [
   `# Ledger reconcile ${when(Date.now())}`,
   '',
+  ...(provenance.length ? ['## Files ingested this run', '', ...provenance.map((p) => `- ${p}`), ''] : []),
+  ...(() => {
+    const battles = Object.values(master.battles);
+    const withTeam = battles.filter((b) => b.ownTeam?.length).length;
+
+    return [`Our own side was recorded for ${withTeam} of ${battles.length} battles.`, ''];
+  })(),
   `${Object.keys(master.battles).length} battles in the master ledger; ${listed.length} unreviewed entries listed; ${resolvedCount} automatic entries were explained by later evidence and are not listed.`,
   '',
 ];

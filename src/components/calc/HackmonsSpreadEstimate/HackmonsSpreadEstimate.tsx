@@ -3,6 +3,7 @@ import cx from 'classnames';
 import { Button } from '@showdex/components/ui';
 import { PokemonStatNames } from '@showdex/consts/dex';
 import { calcdexSlice, useDispatch } from '@showdex/redux/store';
+import { env } from '@showdex/utils/core';
 import { traceHackmonsLatency } from '@showdex/features/hackmons-cup-inference/latencyTrace';
 import {
   exportLedger,
@@ -451,7 +452,7 @@ export const HackmonsSpreadEstimate = ({
               className={styles.actionButton}
               label="Export"
               hoverScale={1}
-              onPress={exportLedger}
+              onPress={() => exportLedger('manual')}
             />
 
             <span
@@ -459,6 +460,7 @@ export const HackmonsSpreadEstimate = ({
               title="When a battle ends with something unexplained or flagged, the ledger downloads itself; `pnpm ledger:report` then picks it up from Downloads. With `pnpm ledger:serve` running (if your browser lets the page reach it) battles are also saved to .ledger/ as you play."
             >
               {getLedgerSinkStatus() === 'synced' ? 'ledger: saved to repo' : 'ledger: saves at battle end'}
+              {` (${env('build-name', 'unknown build').replace(/^showdex-v[\d.]+-/, '')})`}
             </span>
           </>
         )}

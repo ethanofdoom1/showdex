@@ -261,6 +261,43 @@ describe('parseHackmonsInferenceEvents()', () => {
     });
   });
 
+  it('counts a mon\'s consecutive uses of the same move per hit, as the Metronome item needs (a real Hackmons Cup battle)', () => {
+    // from a field-ledger export: Drilbur (holding Metronome) uses Vacuum Wave on turns 17-19. Mabosstiff lost
+    // 18, 21 then 26 percent: 1.0x, 1.2x, 1.4x of the first
+    const { events } = parseHackmonsInferenceEvents([
+      '|gametype|singles',
+      '|gen|9',
+      '|tier|[Gen 9] Hackmons Cup',
+      '|player|p1|Victor DeVizio|1|1322',
+      '|player|p2|Night of Al Zutt|marlon|1357',
+      '|switch|p1a: Mabosstiff|Mabosstiff, L74, F|100/100',
+      '|switch|p2a: Drilbur|Drilbur, L86, F|255/255',
+      '|-damage|p1a: Mabosstiff|88/100|[from] Stealth Rock',
+      '|turn|17',
+      '|move|p2a: Drilbur|Vacuum Wave|p1a: Mabosstiff',
+      '|-supereffective|p1a: Mabosstiff',
+      '|-damage|p1a: Mabosstiff|70/100',
+      '|move|p1a: Mabosstiff|Iron Tail|p2a: Drilbur',
+      '|-damage|p2a: Drilbur|115/255',
+      '|upkeep',
+      '|turn|18',
+      '|move|p2a: Drilbur|Vacuum Wave|p1a: Mabosstiff',
+      '|-supereffective|p1a: Mabosstiff',
+      '|-damage|p1a: Mabosstiff|49/100',
+      '|move|p1a: Mabosstiff|Iron Tail|p2a: Drilbur',
+      '|-damage|p2a: Drilbur|50/255',
+      '|upkeep',
+      '|turn|19',
+      '|move|p2a: Drilbur|Vacuum Wave|p1a: Mabosstiff',
+      '|-supereffective|p1a: Mabosstiff',
+      '|-damage|p1a: Mabosstiff|23/100',
+      '|upkeep',
+    ]);
+    const waves = events.filter((event) => event.eventType !== 'speed' && event.moveName === 'Vacuum Wave');
+
+    expect(waves.map((event) => event.attackerMoveRepeatCount || 0)).toEqual([0, 1, 2]);
+  });
+
   it('records, per hit, the move types a Stellar Pokemon had already used (a real Hackmons Cup battle)', () => {
     // from a field-ledger export: Stunfisk-Galar terastallizes into Stellar, then Pecks Miltank four times; the
     // first Peck did 20 percent (48 of 238 HP) and the rest 10, because only the first use of a type is boosted
