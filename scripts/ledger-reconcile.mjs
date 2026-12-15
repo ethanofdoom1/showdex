@@ -104,6 +104,9 @@ const groups = new Map();
 
 for (const battle of Object.values(master.battles).sort((a, b) => a.updated - b.updated)) {
   writeFileSync(path.join(dir, 'logs', `${battle.battleId}.log`), `${battle.stepQueue.join('\n')}\n`);
+  if (battle.ownTeam?.length) {
+    writeFileSync(path.join(dir, 'logs', `${battle.battleId}.team.json`), `${JSON.stringify(battle.ownTeam, null, 2)}\n`);
+  }
 
   const fresh = battle.entries.filter((e) => showAll || !reviewed.has(`${battle.battleId}|${e.key}`));
   const manual = fresh.filter((e) => e.kind === 'manual');

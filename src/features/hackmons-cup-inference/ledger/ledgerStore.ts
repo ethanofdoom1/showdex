@@ -19,7 +19,7 @@ const PERSIST_DELAY_MS = 1500;
 
 // the newest log per battle, kept in memory even before the battle has an entry: a manual flag needs
 // the log from before it existed
-const liveLogs = new Map<string, { format: string; stepQueue: string[]; }>();
+const liveLogs = new Map<string, { format: string; stepQueue: string[]; ownTeam?: Record<string, unknown>[]; }>();
 
 const load = (): Ledger => {
   try {
@@ -78,12 +78,13 @@ export const observeLedger = (
   format: string,
   stepQueue: string[],
   inference: HackmonsInferenceMap,
+  ownTeam?: Record<string, unknown>[],
 ): void => {
   if (!isLedgerEnabled() || !battleId) {
     return;
   }
 
-  liveLogs.set(battleId, { format, stepQueue });
+  liveLogs.set(battleId, { format, stepQueue, ownTeam });
 
   const now = Date.now();
   const battle = current().battles[battleId];
@@ -99,6 +100,7 @@ export const observeLedger = (
     firstSeen: battle?.firstSeen ?? now,
     updated: now,
     stepQueue,
+    ownTeam: ownTeam?.length ? ownTeam : battle?.ownTeam,
     entries: mergeAutoEntries(battle?.entries || [], auto, now),
   };
 
@@ -128,6 +130,7 @@ export const flagLedger = (
     firstSeen: battle?.firstSeen ?? now,
     updated: now,
     stepQueue: live?.stepQueue || battle?.stepQueue || [],
+    ownTeam: live?.ownTeam?.length ? live.ownTeam : battle?.ownTeam,
     entries: [
       ...(battle?.entries || []),
       {

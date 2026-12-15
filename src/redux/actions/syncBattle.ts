@@ -23,6 +23,7 @@ import {
 import {
   findIllusoryDuplicate,
   isInferenceFormat,
+  isLedgerEnabled,
   observeLedger,
   syncHackmonsInference,
 } from '@showdex/features/hackmons-cup-inference';
@@ -1371,7 +1372,25 @@ export const syncBattle = createAsyncThunk<CalcdexBattleState, SyncBattlePayload
   } else if (stepQueueLength > (battleState.battleStepQueueLength || 0) || !battleState.hackmonsInference) {
     battleState.hackmonsInference = syncHackmonsInference(battleState, battle.stepQueue || [], myPokemon);
     traceHackmonsLatency('inferenceSynced', { battleId, stepQueueLength });
-    observeLedger(battleId, battleState.format, battle.stepQueue || [], battleState.hackmonsInference);
+    observeLedger(
+      battleId,
+      battleState.format,
+      battle.stepQueue || [],
+      battleState.hackmonsInference,
+      !isLedgerEnabled() ? undefined : (battleState[battleState.authPlayerKey]?.pokemon || []).map((p) => ({
+        ident: p.ident,
+        speciesForme: p.speciesForme,
+        level: p.level,
+        gender: p.gender,
+        nature: p.nature,
+        ability: p.ability,
+        item: p.item,
+        moves: p.moves,
+        ivs: p.ivs,
+        evs: p.evs,
+        stats: p.serverStats || p.spreadStats,
+      })),
+    );
   }
 
   // this is important, otherwise we can't ignore re-renders of the same battle state

@@ -30,6 +30,12 @@ export interface LedgerBattle {
   updated: number;
   /** The whole protocol log as of `updated`: the input the parser replays. */
   stepQueue: string[];
+  /**
+   * What we knew of our own side as of `updated`: species, level, exact stats, ability, item, moves and spread.
+   * The log cannot give these (they come from Showdown's request), and a replay needs them to judge any hit
+   * on, or by, one of our Pokemon.
+   */
+  ownTeam?: Record<string, unknown>[];
   entries: LedgerEntry[];
 }
 
