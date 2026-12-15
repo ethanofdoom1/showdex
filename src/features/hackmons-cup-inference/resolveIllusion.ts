@@ -2,6 +2,7 @@ import { type CalcdexPlayerKey } from '@showdex/interfaces/calc';
 import { parsePokemonDetails } from '@showdex/utils/battle/parsePokemonDetails';
 import { formatId } from '@showdex/utils/core/formatId';
 import { getDexForFormat } from '@showdex/utils/dex/getDexForFormat';
+import { generatedLevelsOf, isGeneratedLevelTier } from './generatedLevel';
 
 interface Appearance {
   slot: string;
@@ -20,25 +21,6 @@ interface Appearance {
 
 const readSlot = (token?: string) => /^(p[1-4])([a-d]): (.+)$/.exec(token || '');
 
-const generatedLevel = (stats: Showdown.StatsTable): number => {
-  const base = [stats.hp, stats.atk, stats.def, stats.spa, stats.spd, stats.spe].map((stat) => 2 * stat + 152);
-  const minimum = 1307;
-  const start = Math.floor((100 * minimum) / (base.reduce((a, b) => a + b, 0) + 35));
-
-  // Showdown's Hackmons Cup generator weights both offensive stats by level twice.
-  for (let level = start; level < 100; level++) {
-    const total = base.reduce((sum, stat, index) => {
-      const value = (stat * level) / 100 + (index ? 5 : 10);
-
-      return sum + Math.floor(index === 1 || index === 3 ? (value * level) / 100 : value);
-    }, 0);
-
-    if (total >= minimum) return level;
-  }
-
-  return 100;
-};
-
 const matchesAlias = (a: Appearance, b: Appearance): boolean => (
   a.playerKey === b.playerKey && a.name === b.name && a.species === b.species
 );
@@ -46,7 +28,7 @@ const matchesAlias = (a: Appearance, b: Appearance): boolean => (
 export const resolveIllusion = (steps: string[], knownTeam: Pick<Showdown.ServerPokemon, 'details'>[]) => {
   const tier = steps.find((step) => step.startsWith('|tier|'))?.split('|')[2];
   const disguisesLevel = steps.some((step) => step.startsWith('|rule|Illusion Level Mod:'));
-  const generatedTier = /^(?:gen[789]hackmonscup|gen9doubleshackmonscup|gen9brokencup)$/.test(formatId(tier))
+  const generatedTier = isGeneratedLevelTier(tier)
     && !steps.some((step) => /^\|rule\|(?:Adjust Level|Level Clause Mod)/i.test(step));
   const unresolvedNames = new Set<string>();
 
@@ -65,13 +47,7 @@ export const resolveIllusion = (steps: string[], knownTeam: Pick<Showdown.Server
     if (!dex || !species) return [];
 
     if (!levels.has(species)) {
-      const forme = dex.species.get(species);
-      const base = forme?.baseSpecies && dex.species.get(forme.baseSpecies);
-      // A switch can report a battle forme while the team's starting forme determined the level.
-      const forms = new Set([species, base?.name, ...(base?.otherFormes || [])].filter(Boolean));
-      const possibilities = [...forms].map((name) => dex.species.get(name)?.baseStats).filter(Boolean);
-
-      levels.set(species, possibilities.map(generatedLevel));
+      levels.set(species, generatedLevelsOf(dex, species));
     }
 
     return levels.get(species);

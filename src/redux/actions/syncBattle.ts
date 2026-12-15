@@ -20,7 +20,12 @@ import {
   type CalcdexPokemon,
   CalcdexPlayerKeys as AllPlayerKeys,
 } from '@showdex/interfaces/calc';
-import { isInferenceFormat, observeLedger, syncHackmonsInference } from '@showdex/features/hackmons-cup-inference';
+import {
+  findIllusoryDuplicate,
+  isInferenceFormat,
+  observeLedger,
+  syncHackmonsInference,
+} from '@showdex/features/hackmons-cup-inference';
 import { traceHackmonsLatency } from '@showdex/features/hackmons-cup-inference/latencyTrace';
 import { type RootState } from '@showdex/redux/store';
 import {
@@ -33,7 +38,6 @@ import {
   detectBattleRules,
   detectPlayerKeyFromBattle,
   detectPlayerKeyFromPokemon,
-  detectPokemonDetails,
   detectToggledAbility,
   mapAutoBoosts,
   mapStellarMoves,
@@ -897,95 +901,20 @@ export const syncBattle = createAsyncThunk<CalcdexBattleState, SyncBattlePayload
         // duplicate mimicked Pokemon don't exist for myPokemon and formats like OU, where the entire team is already revealed)
         // see: https://github.com/smogon/pokemon-showdown-client/blob/4e5002411cc80ff8044fd586bd0db2f80979b8f6/src/battle.ts#L747-L808
         if (playerState.pokemon.length >= playerState.maxPokemon || speciesClause) {
-          const existingTable: Record<string, number> = {};
-          let removalId: string = null;
-
-          // update (2023/10/08): if not level 100, the searchid will include the level (e.g., 'p1: Zikachu|Zoroark, L84, M'),
-          // which is commonly a thing in Randoms, where Zoroark also runs rampant lmao
-          /* const {
-            calcdexId: syncedId,
-            // searchid: syncedSearchId,
-          } = syncedPokemon; */
-
-          // note: purposefully ignoring level here
-          // update (2023/10/18): doing so might be yeeting
-          const syncedId = detectPokemonDetails(syncedPokemon, {
+          // (in formats without Illusion Level Mod, e.g., Hackmons Cup, the copy and the real Pokemon differ in level)
+          const illusory = findIllusoryDuplicate(player.pokemon, {
             format: battleState.format,
-            normalizeForme: true,
-            // ignoreLevel: true,
+            active: player.active,
+            incoming: syncedPokemon,
+            full: playerState.pokemon.length >= playerState.maxPokemon,
+            speciesClause: !!speciesClause,
           });
-
-          for (let j = 0; j < player.pokemon.length; j++) {
-            const pokemonA = player.pokemon[j];
-
-            /* const {
-              calcdexId: idA,
-              // searchid: pokemon1SearchId,
-            } = pokemonA || {}; */
-
-            const idA = detectPokemonDetails(pokemonA, {
-              format: battleState.format,
-              normalizeForme: true,
-              // ignoreLevel: true,
-            });
-
-            if (!idA || !(idA in existingTable)) {
-              if (idA) {
-                existingTable[idA] = j;
-              }
-
-              continue;
-            }
-
-            const indexB = existingTable[idA];
-            const pokemonB = player.pokemon[indexB];
-
-            /* const {
-              calcdexId: idB,
-              // searchid: pokemon2SearchId,
-            } = pokemonB || {}; */
-
-            const idB = detectPokemonDetails(pokemonB, {
-              format: battleState.format,
-              normalizeForme: true,
-              // ignoreLevel: true,
-            });
-
-            if (!idB) {
-              continue;
-            }
-
-            /* if (syncedSearchId === pokemon1SearchId) {
-              removalId = pokemon2SearchId;
-            } else if (syncedSearchId === pokemon2SearchId) {
-              removalId = pokemon1SearchId;
-            } else if (player.active.includes(pokemon1)) {
-              removalId = pokemon2SearchId;
-            } else if (player.active.includes(pokemon2)) {
-              removalId = pokemon1SearchId;
-            } else if (pokemon1.fainted && !pokemon2.fainted) {
-              removalId = pokemon2SearchId;
-            } else {
-              removalId = pokemon1SearchId;
-            } */
-
-            // check if we should remove pokemonB
-            const targetB = syncedId === idA
-              || player.active.includes(pokemonA)
-              || (!pokemonA.hp && (pokemonB.hp || 0) > 0);
-
-            removalId = targetB ? idB : idA;
-
-            break;
-          }
 
           // note: unlike in addPokemon() of Showdown.Side, we don't care about updating the Illusion Pokemon,
           // only removing it so that the real Pokemon can be tracked in the Calcdex
-          const removalIndex = playerState.pokemon.findIndex((p) => detectPokemonDetails(p, {
-            format: battleState.format,
-            normalizeForme: true,
-            ignoreLevel: true,
-          }) === removalId);
+          const removalIndex = illusory
+            ? playerState.pokemon.findIndex((p) => p.calcdexId === illusory.calcdexId)
+            : -1;
 
           const removalPokemon = playerState.pokemon[removalIndex];
 
@@ -998,15 +927,11 @@ export const syncBattle = createAsyncThunk<CalcdexBattleState, SyncBattlePayload
                 '\n', 'length', '(prev)', playerState.pokemon.length + 1,
                 '(now)', playerState.pokemon.length,
                 '(max)', playerState.maxPokemon,
-                '\n', 'removalIndex', removalIndex, 'removalId', removalId,
+                '\n', 'removalIndex', removalIndex,
                 '\n', 'removal', removalPokemon.calcdexId, removalPokemon,
                 '\n', 'synced', syncedPokemon.calcdexId, syncedPokemon,
-                '\n', 'client', clientPokemon.calcdexId, clientPokemon,
-                '\n', 'server', serverPokemon?.calcdexId, serverPokemon,
                 '\n', 'pokemon[]', '(battle)', player.pokemon,
                 '\n', 'pokemon[]', '(state)', playerState.pokemon,
-                '\n', 'battle', battleId, battle,
-                '\n', 'state', battleState,
               );
             }
           }
