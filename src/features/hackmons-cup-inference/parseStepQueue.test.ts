@@ -1,5 +1,5 @@
 import {
- describe, expect, it, vi,
+  describe, expect, it, vi,
 } from 'vitest';
 import { parseHackmonsInferenceEvents } from './parseStepQueue';
 
@@ -802,8 +802,8 @@ describe('Illusion evidence', () => {
       name: 'Mew',
       baseSpecies: 'Mew',
       baseStats: {
- hp: 100, atk: 100, def: 100, spa: 100, spd: 100, spe: 100,
-},
+        hp: 100, atk: 100, def: 100, spa: 100, spd: 100, spe: 100,
+      },
     };
     vi.stubGlobal('Dex', { forGen: () => ({ species: { get: () => mew } }) });
 
@@ -873,12 +873,12 @@ describe('Illusion evidence', () => {
       { attackerName: 'Mew', attackerSnapshot: { revealedAbility: 'Pressure' } },
       { attackerName: 'Zoroark', attackerSnapshot: { revealedAbility: 'Illusion' } },
       {
- defenderName: 'Zoroark', defenderBoosts: { atk: 2 }, startHp: 100, endHp: 80,
-},
+        defenderName: 'Zoroark', defenderBoosts: { atk: 2 }, startHp: 100, endHp: 80,
+      },
       { attackerName: 'Zoroark', attackerBoosts: { atk: 2 } },
       {
- defenderName: 'Zoroark', defenderBoosts: { atk: 2 }, startHp: 80, endHp: 65,
-},
+        defenderName: 'Zoroark', defenderBoosts: { atk: 2 }, startHp: 80, endHp: 65,
+      },
     ]);
     expect(after.events.find((event) => event.eventType === 'speed' && event.turn === 3)).toMatchObject({
       attackerName: 'Zoroark', defenderName: 'Vaporeon',
@@ -1012,8 +1012,8 @@ describe('residual Speed order', () => {
     expect(events.filter((event) => event.eventType !== 'speed')).toMatchObject([
       { moveName: 'Water Gun', recoilObserved: false },
       {
- moveName: 'Scald', startHp: 76, endHp: 58, damage: 18,
-},
+        moveName: 'Scald', startHp: 76, endHp: 58, damage: 18,
+      },
     ]);
   });
 });

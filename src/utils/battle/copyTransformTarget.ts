@@ -36,12 +36,12 @@ export const copyTransformTarget = (
   }
 
   const {
- atk, def, spa, spd, spe,
-} = target.stats || {};
+    atk, def, spa, spd, spe,
+  } = target.stats || {};
 
   if (exactStats && [atk, def, spa, spd, spe].every((stat) => typeof stat === 'number')) {
     copier.spreadStats = {
- ...copier.spreadStats, atk, def, spa, spd, spe,
-};
+      ...copier.spreadStats, atk, def, spa, spd, spe,
+    };
   }
 };

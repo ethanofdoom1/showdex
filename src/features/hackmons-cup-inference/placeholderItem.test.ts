@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
- Field, Generations, Move, Pokemon, calculate,
+  Field, Generations, Move, Pokemon, calculate,
 } from '@smogon/calc';
 import { buildModifierSelectionPayload } from './modifierSelection';
 import { HackmonsPlaceholderItem, isItemUnknown, placeholderItemAtEvent } from './placeholderItem';
@@ -17,12 +17,12 @@ const hit = (
   const result = calculate(
     g,
     new Pokemon(g, attacker, {
- item: attackerItem,
-level: 100,
-evs: {
- hp: 0, atk: 252, def: 0, spa: 252, spd: 0, spe: 0,
-},
-}),
+      item: attackerItem,
+      level: 100,
+      evs: {
+        hp: 0, atk: 252, def: 0, spa: 252, spd: 0, spe: 0,
+      },
+    }),
     new Pokemon(g, defender, { item: defenderItem, level: 100 }),
     new Move(g, move),
     new Field(),

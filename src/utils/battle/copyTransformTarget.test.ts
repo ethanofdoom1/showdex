@@ -5,8 +5,8 @@ import { copyTransformTarget } from './copyTransformTarget';
 const names = (table: Record<string, string>) => ({ get: (id: string) => (table[id] ? { name: table[id], exists: true } : { exists: false }) });
 const dex = {
   moves: names({
- scald: 'Scald', recover: 'Recover', toxic: 'Toxic', icebeam: 'Ice Beam',
-}),
+    scald: 'Scald', recover: 'Recover', toxic: 'Toxic', icebeam: 'Ice Beam',
+  }),
   abilities: names({ waterabsorb: 'Water Absorb', pressure: 'Pressure' }),
 };
 const target = {
@@ -14,16 +14,16 @@ const target = {
   ability: 'waterabsorb',
   baseAbility: 'pressure',
   stats: {
- atk: 150, def: 200, spa: 290, spd: 250, spe: 180,
-},
+    atk: 150, def: 200, spa: 290, spd: 250, spe: 180,
+  },
 } as unknown as Showdown.ServerPokemon;
 const copier = () => ({
   moves: ['Transform'],
   ability: 'Imposter',
   dirtyAbility: 'Huge Power',
   spreadStats: {
- hp: 301, atk: 1, def: 2, spa: 3, spd: 4, spe: 5,
-},
+    hp: 301, atk: 1, def: 2, spa: 3, spd: 4, spe: 5,
+  },
 }) as unknown as CalcdexPokemon;
 
 describe('copyTransformTarget()', () => {
@@ -41,8 +41,8 @@ describe('copyTransformTarget()', () => {
 
     copyTransformTarget(mon, target, dex, true);
     expect(mon.spreadStats).toEqual({
- hp: 301, atk: 150, def: 200, spa: 290, spd: 250, spe: 180,
-});
+      hp: 301, atk: 150, def: 200, spa: 290, spd: 250, spe: 180,
+    });
   });
 
   it('leaves the stats alone when the target\'s stored stats are not what the request reports', () => {
@@ -50,8 +50,8 @@ describe('copyTransformTarget()', () => {
 
     copyTransformTarget(mon, target, dex, false);
     expect(mon.spreadStats).toEqual({
- hp: 301, atk: 1, def: 2, spa: 3, spd: 4, spe: 5,
-});
+      hp: 301, atk: 1, def: 2, spa: 3, spd: 4, spe: 5,
+    });
     expect(mon.moves).toEqual(['Scald', 'Recover', 'Toxic', 'Ice Beam']);
   });
 
