@@ -1727,6 +1727,52 @@ if (MODE === 'forward') {
   results.push({ ...control, ok: control.notes.length === 1 && /^Outsped by (p1: )?Vaporeon \(Spe ≤ 250\)$/.test(control.notes[0]) });
 
   FAILED = results.some((result) => !result.ok);
+} else if (MODE === 'useredits') {
+  // what the user clicks in the Calcdex is a what-if, not something that happened. Reported from a real battle:
+  // toggling CRIT on the opponent re-calculated its past hits as crits, which ignore our Defense boosts, and a
+  // hit that fit was flagged as far too weak. Each case below observes what the UNEDITED battle produces and
+  // then edits the Calcdex's copy of one mon; the estimate must report no outlier.
+  const boosts = { atk: 0, def: 6, spa: 0, spd: 0, spe: 0 };
+  const spread = { nature: 'Adamant', ivs: fullIvs, evs: stats(0, 252, 0, 0, 4, 252) };
+  const rolls = forwardMoveRolls(spread, 'Crunch', 80, 'Vaporeon', { defender: { boosts } });
+  const events = ['u1', 'u2'].map((id, index) => ({ ...damageEvent({ id, turn: index + 1, moveName: 'Crunch', damage: rolls[0] }), defenderBoosts: boosts }));
+  const editedState = (patchOpponent, patchOurs) => (suffix) => {
+    const state = createState(suffix);
+
+    return {
+      ...state,
+      p1: { ...state.p1, pokemon: state.p1.pokemon.map((mon) => patchOurs({ ...mon, serverStats: { ...calcPokemonSpreadStats(state.format, mon) } }, state.format)) },
+      p2: { ...state.p2, pokemon: state.p2.pokemon.map((mon) => patchOpponent(mon)) },
+    };
+  };
+  const same = (mon) => mon;
+  const cases = [
+    ['no-edits', same, same],
+    ['opponent-crit-toggle', (mon) => ({ ...mon, criticalHit: true }), same],
+    ['our-evs-edited', same, (mon, format) => {
+      const edited = { ...mon, nature: 'Lonely', evs: stats(252, 252, 0, 0, 4, 0) };
+
+      return { ...edited, spreadStats: calcPokemonSpreadStats(format, edited) };
+    }],
+  ];
+
+  // the search can absorb a changed defender into a different attacker spread with no outlier at all, so each
+  // edited case must also match the unedited run's ranges
+  cases.forEach(([name, patchOpponent, patchOurs]) => {
+    const output = inferHackmonsSpread(editedState(patchOpponent, patchOurs)(name), events, 0);
+    const matches = (Object.values(output)[0] || {}).estimate?.matches || [];
+
+    results.push({ name, observed: rolls[0], ranges: matches.map((m) => m.rollRange), outliers: matches.filter((m) => !!m.outlier).length, ok: matches.length === 2 && !matches.some((m) => !!m.outlier)
+      && (!results.length || JSON.stringify(matches.map((m) => m.rollRange)) === JSON.stringify(results[0].ranges)) });
+  });
+
+  // Tera Shell is inert off Terapagos-Terastal
+  const shelled = forwardMoveRolls(spread, 'Crunch', 80, 'Vaporeon', { defender: { ability: 'Tera Shell', dirtyAbility: null } });
+  const plain = forwardMoveRolls(spread, 'Crunch', 80, 'Vaporeon', { defender: { ability: '', dirtyAbility: null } });
+
+  results.push({ name: 'tera-shell-off-terapagos', shelled: shelled[8], plain: plain[8], ok: shelled[8] === plain[8] });
+
+  FAILED = results.some((result) => !result.ok);
 } else if (MODE === 'metronome') {
   // the Metronome item raises damage 20% per consecutive earlier use of the same move (x2 from the fifth); the
   // parser already counts that streak per hit as attackerMoveRepeatCount. Reported from a real battle: a

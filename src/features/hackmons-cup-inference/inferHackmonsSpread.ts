@@ -42,6 +42,7 @@ import {
 } from './damageLikelihood';
 import { NoAbility, isInferenceFormat } from './isInferenceFormat';
 import { placeholderItemAtEvent } from './placeholderItem';
+import { withoutCalcdexEdits } from './stripCalcdexEdits';
 import {
   type HackmonsDamageMatch,
   type HackmonsDamageOutlier,
@@ -5033,13 +5034,15 @@ const describeSpeedBound = (
 };
 
 export const inferHackmonsSpread = (
-  state: CalcdexBattleState,
+  liveState: CalcdexBattleState,
   events: HackmonsInferenceEvent[],
   ignoredEventCount: number,
 ): HackmonsInferenceMap => {
-  if (!isInferenceFormat(state?.format)) {
+  if (!isInferenceFormat(liveState?.format)) {
     return {};
   }
+
+  const state = withoutCalcdexEdits(liveState);
 
   DamageContextMemo.clear();
 

@@ -81,11 +81,17 @@ export const createSmogonPokemon = (
       ? null
       : pokemon.status;
 
-  const ability = (!legacy && (
+  const rawAbility = (!legacy && (
     pokemon.dirtyAbility
       || pokemon.ability
       || (isInferenceFormat(format) ? NoAbility : null)
   )) || null;
+  // Tera Shell does nothing on any species but Terapagos-Terastal (sim Pokemon.runEffectiveness()), which
+  // @smogon/calc doesn't check -- only Hackmons can put it elsewhere
+  const ability = formatId(rawAbility) === 'terashell'
+    && formatId(pokemon.transformedForme || pokemon.speciesForme) !== 'terapagosterastal'
+    ? NoAbility
+    : rawAbility;
   const abilityId = formatId(ability);
 
   // note: these are in the PokemonToggleAbilities list, but isn't technically toggleable, per se.

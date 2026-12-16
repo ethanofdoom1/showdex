@@ -3,6 +3,7 @@ import { formatId } from '@showdex/utils/core';
 import { getGenDexForFormat } from '@showdex/utils/dex';
 import { parseHackmonsInferenceEvents } from './parseStepQueue';
 import { inferHackmonsSpread } from './inferHackmonsSpread';
+import { withLoggedLevels } from './stripCalcdexEdits';
 import { traceHackmonsLatency } from './latencyTrace';
 import { type HackmonsInferenceMap } from './types';
 
@@ -20,7 +21,7 @@ export const syncHackmonsInference = (
   })));
   traceHackmonsLatency('parseCompleted', { battleId: state.battleId, eventCount: parsed.events.length });
 
-  const inference = inferHackmonsSpread(state, parsed.events, parsed.ignoredEventCount);
+  const inference = inferHackmonsSpread(withLoggedLevels(state, stepQueue), parsed.events, parsed.ignoredEventCount);
 
   parsed.pendingIllusionSlots.forEach((slot) => {
     const player = state[slot.slice(0, 2) as CalcdexPlayerKey];
