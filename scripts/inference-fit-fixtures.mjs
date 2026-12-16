@@ -1033,6 +1033,26 @@ if (MODE === 'forward') {
     });
   }
 
+  // A uniform boost cannot fit the same move before and after the target has acted.
+  {
+    const state = unknownMew('analytic');
+    const truth = { ...state.p2.pokemon[0], ability: 'Analytic', nature: 'Modest', evs: stats(0, 0, 0, 252, 0, 252) };
+    const vap = state.p1.pokemon[0];
+    const first = forward(state, truth, vap, 'Thunderbolt', [state.p2, state.p1]);
+    const last = forward(state, { ...truth, abilityToggled: true }, vap, 'Thunderbolt', [state.p2, state.p1]);
+    const events = [
+      mewHit('a1', 1, 'Thunderbolt', first[5], { attackerMovedLast: false, effectiveness: 'super' }),
+      mewHit('a2', 2, 'Thunderbolt', last[13], { attackerMovedLast: true, effectiveness: 'super' }),
+      mewHit('a3', 3, 'Thunderbolt', last[15], { attackerMovedLast: true, effectiveness: 'super' }),
+    ];
+    const single = summarize('analytic-single-boosted-hit', state, events.slice(0, 2));
+    const repeated = summarize('analytic-two-boosted-hits', state, events);
+    results.push(
+      { ...single, ok: !single.unexplained.length && single.modifiers.includes('ability-analytic:1') },
+      { ...repeated, ok: !repeated.outliers.length && repeated.modifiers.includes('ability-analytic*:2') },
+    );
+  }
+
   // a single critting Huge Power hit: crits were skipped by the trigger outright
   {
     const state = unknownMew('crit');

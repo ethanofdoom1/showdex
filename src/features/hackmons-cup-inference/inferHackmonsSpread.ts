@@ -342,6 +342,14 @@ const ModifierCatalog: HackmonsModifierClass[] = [
     examples: ['Expert Belt'],
   },
   {
+    id: 'ability-analytic',
+    slot: 'ability',
+    scope: 'moving-last',
+    multiplier: 1.3,
+    representative: 'Analytic',
+    examples: ['Analytic'],
+  },
+  {
     // first species-conditional class: proposeWhen (see ModifierProposalRules) reads
     // `dex.species.get(...).nfe`, the same dex-accessor pattern used throughout this file rather
     // than hand-rolling an NFE species list
@@ -1618,13 +1626,16 @@ const eventCalcBase = (
   // event -- wrong for anything that reads it (Multiscale, Crush Grip, Super Fang), and the reason
   // the persistent roll cache never survived a turn: the live value is part of the context
   // signature, so every past event re-keyed (and re-calculated) on every sync
-  // Analytic & Stakeout hinge on the turn, not the mon: the toggle comes from what the log shows for
-  // this hit (the live toggle is whatever it is NOW)
+  // The calc also activates Analytic by comparing Speed, which need not reflect the logged order.
+  // Omit the inactive ability so Speed stays available for moves that use it to calculate power.
   const attackerAbilityId = formatId(attackerSide.ability);
+  const inactiveAnalytic = attackerAbilityId === 'analytic' && !event.attackerMovedLast;
   const attackerWithFaints = applyEventFaintCount({
     ...attackerSide,
     ...(event.attackerSnapshot?.embargoed ? { item: '' as ItemName } : null),
-    ...(gasSuppressesAbility(event.field, event.attackerId, attackerSide, event.attackerSnapshot) ? { ability: NoAbility } : null),
+    ...(inactiveAnalytic || gasSuppressesAbility(event.field, event.attackerId, attackerSide, event.attackerSnapshot)
+      ? { ability: NoAbility }
+      : null),
     ...(attackerAbilityId === 'analytic' ? { abilityToggled: !!event.attackerMovedLast } : null),
     ...(attackerAbilityId === 'stakeout' ? { abilityToggled: !!event.defenderSwitchedIn } : null),
   }, event.attackerFaintCount);
@@ -1895,17 +1906,9 @@ const evaluateCandidateEvent = (
       // comparing final Speeds (`attacker.stats.spe > defender.stats.spe`, recomputed from rawStats).
       // Speed feeds nothing else in these moves' damage, so calc-only copies with an extreme raw Speed
       // pin that decision to the logged order and leave every other modifier to the calc
-      // Analytic: the calc boosts whenever the attacker is the SLOWER of the two, so one that moved first
-      // (toggle off, see eventCalcBase()) has its order pinned rather than left to the candidate's Speed
-      const analyticFirst = attacker.hasAbility('Analytic' as AbilityName)
-        && !event.attackerMovedLast
-        && !calcTurnOrder
-        && !context.influence.dependsOnSpeed;
       const [calcAttacker, calcDefender] = calcTurnOrder
         ? forceCalcTurnOrder(attacker, smogonDefender, event.powerDoubled === (calcTurnOrder === 'first'))
-        : analyticFirst
-          ? forceCalcTurnOrder(attacker, smogonDefender, true)
-          : [attacker, smogonDefender];
+        : [attacker, smogonDefender];
 
       const result = calculate(dex, calcAttacker, calcDefender, move, field, mods);
       const plainMove = partialCrit ? createEventMove(false)?.[0] : null;
@@ -3056,9 +3059,10 @@ const extremalSpread = (
       minus?: Showdown.StatNameNoHp;
     };
 
-    return direction === 'high'
+    // The calc Dex can represent a neutral nature with the same stat in both fields.
+    return natureData?.plus !== natureData?.minus && (direction === 'high'
       ? natureData?.plus === stat
-      : natureData?.minus === stat;
+      : natureData?.minus === stat);
   }) || NeutralNature;
 
   return { nature, ivs, evs };
@@ -3369,6 +3373,12 @@ const ModifierProposalRules: ModifierProposalRule[] = [
     proposeWhen: (_state, event) => event.effectiveness === 'super',
   },
   {
+    id: 'ability-analytic',
+    relation: 'attacker',
+    outlierDirection: 'too-high',
+    proposeWhen: (state, event) => state.gen >= 5 && event.attackerMovedLast === true,
+  },
+  {
     id: 'ability-atk-0.5', relation: 'attacker', outlierDirection: 'too-low', offensiveStats: ['atk'],
   },
 
@@ -3599,6 +3609,11 @@ const jointConflictModifierClasses = (
 
     if (boostedAllStab && unboostedNoneStab) {
       classes.push(AdaptabilityModifier);
+    }
+
+    if (state.gen >= 5 && boosted.some(({ event }) => event.attackerMovedLast === true)
+      && unboosted.some(({ event }) => event.attackerMovedLast === false)) {
+      classes.push(modifierById('ability-analytic'));
     }
   }
 
@@ -3882,7 +3897,7 @@ const OutlierSuspects: OutlierSuspect[] = [
   { name: 'Reckless', relation: 'attacker', factor: when(({ move }) => !!move.recoil || !!move.hasCrashDamage, 1.2) },
   { name: 'Guts', relation: 'attacker', factor: when((hit) => physicalHit(hit) && !!hit.event.attackerStatus, 1.5) },
   { name: 'Parental Bond', relation: 'attacker', factor: when(({ event }) => (event.hits || 1) === 1, 1.25) },
-  { name: 'Analytic', relation: 'attacker', factor: () => 1.3 },
+  { name: 'Analytic', relation: 'attacker', factor: when(({ event }) => event.attackerMovedLast === true, 1.3) },
   { name: 'Supreme Overlord', relation: 'attacker', factor: when(({ event }) => (event.attackerFaintCount || 0) > 0, 1 + (0.1 * 5)) },
   { name: 'Fur Coat (Body Press)', relation: 'attacker', factor: when(({ context }) => context.influence.offensiveStat === 'def', 2) },
   { name: 'Eviolite (Body Press)', relation: 'attacker', factor: when(({ context }) => context.influence.offensiveStat === 'def', 1.5) },
@@ -4081,6 +4096,11 @@ const searchModifierHypotheses = (
       feasibility: {} as HackmonsExtremalFeasibility,
     })),
   ];
+  // One hit can trigger both the individual outlier and joint-fit searches.
+  const triggerIds = new Set(allTriggers.map(({ event }) => event.id));
+  const supportingEventIds = (matches: HackmonsDamageMatch[]) => matches
+    .filter((match) => triggerIds.has(match?.eventId) && isInRangeMatch(match))
+    .map((match) => match.eventId);
 
   const phaseOneInRangeIds = new Set(phaseOneMatches.filter(isInRangeMatch).map((match) => match.eventId));
   const phaseOneOutlierIds = new Set(phaseOneMatches.filter((match) => !!match?.outlier).map((match) => match.eventId));
@@ -4102,13 +4122,13 @@ const searchModifierHypotheses = (
     const modifierOverride = modifierOverrideFromClass(modifier);
     // eslint-disable-next-line no-use-before-define
     const candidates = searchBestCandidates(state, events, candidatePokemon, rollCache, modifierOverride, phaseOneBest);
-    const [candidate] = candidates;
+    let [candidate] = candidates;
 
     if (!candidate) {
       return;
     }
 
-    const matches = evaluatePublishedMatches(
+    let matches = evaluatePublishedMatches(
       state,
       events,
       candidatePokemon,
@@ -4117,13 +4137,31 @@ const searchModifierHypotheses = (
       rollCache,
       modifierOverride,
     );
-    const supportIds = allTriggers
-      .filter((trigger) => {
-        const match = matches.find((candidateMatch) => candidateMatch?.eventId === trigger.event.id);
+    let supportIds = supportingEventIds(matches);
+    // A warm start can get stuck in a nature that fits the defensive hits but caps the offense
+    // below the boosted roll. Retry with a boosting nature held fixed while fitting the other stats.
+    const analyticTrigger = modifier.id === 'ability-analytic' && !supportIds.length && triggers.find(({ event, context, outlier }) => (
+      outlier === 'too-high' && context.relation === 'attacker' && event.attackerMovedLast === true
+        && ['atk', 'spa'].includes(context.influence.offensiveStat)
+    ));
+    if (analyticTrigger) {
+      const stat = analyticTrigger.context.influence.offensiveStat as 'atk' | 'spa';
+      const high = extremalSpread(state.format, [stat], 'high');
+      // eslint-disable-next-line no-use-before-define
+      const [retry] = searchBestCandidates(state, events, candidatePokemon, rollCache, modifierOverride, {
+        ...candidate,
+        ivs: { ...candidate.ivs, [stat]: high.ivs[stat] },
+        evs: { ...candidate.evs, [stat]: high.evs[stat] },
+      }, high.nature);
+      const retryMatches = evaluatePublishedMatches(state, events, candidatePokemon, retry, phaseOneContexts, rollCache, modifierOverride);
+      const retrySupport = supportingEventIds(retryMatches);
 
-        return isInRangeMatch(match);
-      })
-      .map((trigger) => trigger.event.id);
+      if (retrySupport.length) {
+        candidate = retry;
+        matches = retryMatches;
+        supportIds = retrySupport;
+      }
+    }
     const collateral = matches.some((match) => phaseOneInRangeIds.has(match?.eventId) && !!match?.outlier);
     const remainingOutliers = matches.filter((match) => !!match?.outlier).length;
     const eliminatedOutliers = [...phaseOneOutlierIds].filter((id) => supportIds.includes(id)).length;
@@ -4234,9 +4272,7 @@ const searchModifierHypotheses = (
       }
 
       const matches = evaluatePublishedMatches(state, events, candidatePokemon, candidate, phaseOneContexts, rollCache, modifierOverride);
-      const supportIds = allTriggers
-        .filter((trigger) => isInRangeMatch(matches.find((match) => match?.eventId === trigger.event.id)))
-        .map((trigger) => trigger.event.id);
+      const supportIds = supportingEventIds(matches);
       const collateral = matches.some((match) => phaseOneInRangeIds.has(match?.eventId) && !!match?.outlier);
       const eliminatedOutliers = [...phaseOneOutlierIds].filter((id) => supportIds.includes(id)).length;
 
@@ -4698,6 +4734,7 @@ function searchBestCandidates(
   // perturbation of phase 1's winner -- this remedy needs a correctness-preserving redesign (e.g. an
   // event-affectedness check backed by @smogon/calc itself, not a pass-count guess) before it's safe.
   seed?: SpreadCandidate,
+  fixedNature?: Showdown.PokemonNature,
 ): SpreadCandidate[] {
   const endTimer = runtimer(lSearchCandidates.scope, lSearchCandidates);
   const scoringEvents = selectScoringEvents(state, events, candidatePokemon);
@@ -4741,7 +4778,8 @@ function searchBestCandidates(
 
   const baseIvs = seed ? cloneSpread(seed.ivs) : blankSpread(DefaultIv);
   const baseEvs = seed ? cloneSpread(seed.evs) : blankSpread(DefaultEv);
-  const baseNature = seed?.nature || NeutralNature;
+  const baseNature = fixedNature || seed?.nature || NeutralNature;
+  const natures = fixedNature ? [fixedNature] : PokemonNatures;
 
   let best = score(baseNature, baseIvs, baseEvs);
 
@@ -4777,7 +4815,7 @@ function searchBestCandidates(
 
   seen.set(candidateKey(best), best);
 
-  PokemonNatures.forEach((nature) => remember(nature, best.ivs, best.evs));
+  natures.forEach((nature) => remember(nature, best.ivs, best.evs));
 
   for (let pass = 0; pass < 3 && !exhausted; pass++) {
     for (const stat of searchStats) {
@@ -4791,7 +4829,7 @@ function searchBestCandidates(
         }
       }
 
-      for (const nature of PokemonNatures) {
+      for (const nature of natures) {
         remember(nature, best.ivs, best.evs);
       }
     }

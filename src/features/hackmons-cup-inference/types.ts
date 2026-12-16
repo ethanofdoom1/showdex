@@ -27,6 +27,7 @@ export type HackmonsModifierScope =
   | 'super-effective-taken'
   | 'resisted-dealt'
   | 'super-effective-dealt'
+  | 'moving-last'
   | 'full-hp-taken'
   | 'stab'
   | 'extra-hit'

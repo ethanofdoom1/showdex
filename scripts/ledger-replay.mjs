@@ -8,7 +8,7 @@
  * gave it. Only what the log and the request say goes in: no presets and no Calcdex edits.
  */
 import { execFile } from 'node:child_process';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -55,45 +55,52 @@ import { syncHackmonsInference } from '@showdex/features/hackmons-cup-inference/
 
 const toId = (value) => String(value || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
 
-// the client Dex, stood in for by @smogon/calc's data (the same stand-in the fixtures use)
-globalThis.Dex = {
-  forGen: (gen) => {
-    const generation = Generations.get(gen);
-    const byId = (table) => ({ ...table, get: (id) => table.get(toId(id)) });
+// The client exposes both the current Dex tables and generation-specific tables.
+const forGen = (gen) => {
+  const generation = Generations.get(gen);
+  const byId = (table) => ({ ...table, get: (id) => table.get(toId(id)) });
 
-    return {
-      ...generation,
-      species: byId(generation.species),
-      abilities: byId(generation.abilities),
-      items: byId(generation.items),
-      moves: {
-        get: (id) => {
-          const move = generation.moves.get(toId(id));
+  return {
+    ...generation,
+    species: {
+      ...generation.species,
+      get: (id) => {
+        const key = toId(id);
 
-          if (!move) {
-            return move;
-          }
-
-          const {
-            overrideOffensiveStat, overrideDefensiveStat, overrideOffensivePokemon, overrideDefensivePokemon, ...clientShaped
-          } = move;
-          const negativePriority = {
-            trickroom: -7, roar: -6, whirlwind: -6, dragontail: -6, circlethrow: -6, teleport: -6, counter: -5,
-            mirrorcoat: -5, avalanche: -4, revenge: -4, focuspunch: -3, beakblast: -3, shelltrap: -3, vitalthrow: -1,
-          }[move.id];
-
-          return { ...clientShaped, exists: true, ...(negativePriority ? { priority: negativePriority } : null) };
-        },
-        [Symbol.iterator]: () => generation.moves[Symbol.iterator](),
+        // Gen 9 Hackmons Cup can roll Gmax formes, which calc only lists in Gen 8.
+        return generation.species.get(key) || (key.endsWith('gmax') ? Generations.get(8).species.get(key) : undefined);
       },
-    };
-  },
+    },
+    abilities: byId(generation.abilities),
+    items: byId(generation.items),
+    moves: {
+      get: (id) => {
+        const move = generation.moves.get(toId(id));
+
+        if (!move) {
+          return move;
+        }
+
+        const {
+          overrideOffensiveStat, overrideDefensiveStat, overrideOffensivePokemon, overrideDefensivePokemon, ...clientShaped
+        } = move;
+        const negativePriority = {
+          trickroom: -7, roar: -6, whirlwind: -6, dragontail: -6, circlethrow: -6, teleport: -6, counter: -5,
+          mirrorcoat: -5, avalanche: -4, revenge: -4, focuspunch: -3, beakblast: -3, shelltrap: -3, vitalthrow: -1,
+        }[move.id];
+
+        return { ...clientShaped, exists: true, ...(negativePriority ? { priority: negativePriority } : null) };
+      },
+      [Symbol.iterator]: () => generation.moves[Symbol.iterator](),
+    },
+  };
 };
 
 const battle = JSON.parse(readFileSync(process.argv[2], 'utf8'));
 const format = battle.format;
 const gen = Number(/^gen(\d)/.exec(format)?.[1] || 9);
-const dex = globalThis.Dex.forGen(gen);
+const dex = forGen(gen);
+globalThis.Dex = { ...dex, forGen };
 const own = new Map(battle.ownTeam.map((mon) => [mon.ident, mon]));
 const sides = { p1: new Map(), p2: new Map() };
 
@@ -194,11 +201,19 @@ theirMons.forEach((mon) => {
   }
 
   const { estimate } = result;
+  const matchLine = (m) => 't' + m.turn + ' ' + m.moveName + ' saw ' + m.observedDamage + ' model ' + JSON.stringify(m.rollRange || null)
+    + (m.outlier ? '  <- ' + m.outlier : '') + (m.explainedBy ? '  (via ' + m.explainedBy + ')' : '') + (m.error ? '  ' + m.error : '');
 
   console.log('\n== ' + mon.speciesForme + ' L' + mon.level + ': ' + estimate.nature + ' ' + JSON.stringify(estimate.evs) + ' ivs ' + JSON.stringify(estimate.ivs) + ' (' + estimate.confidence + ')');
-  (estimate.inferredModifiers || []).forEach((m) => console.log('   ' + (m.adopted ? 'likely' : 'possible') + ' ' + m.modifier.id + ' (' + m.modifier.representative + ')'));
-  estimate.matches.forEach((m) => console.log('   t' + m.turn + ' ' + m.moveName + ' saw ' + m.observedDamage + ' model ' + JSON.stringify(m.rollRange || null)
-    + (m.outlier ? '  <- ' + m.outlier : '') + (m.explainedBy ? '  (via ' + m.explainedBy + ')' : '') + (m.error ? '  ' + m.error : '')));
+  estimate.matches.forEach((m) => console.log('   ' + matchLine(m)));
+  (estimate.inferredModifiers || []).forEach((m) => {
+    console.log('   ' + (m.adopted ? 'likely' : 'possible') + ' ' + m.modifier.id + ' (' + m.modifier.representative + ')');
+
+    if (!m.adopted) {
+      (m.candidateMatches || []).forEach((match) => console.log('     ' + matchLine(match)));
+    }
+  });
+  console.log('   ' + (estimate.unexplainedOutliers || []).length + ' unexplained outliers');
 });
 `;
 
