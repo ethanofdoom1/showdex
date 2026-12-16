@@ -284,6 +284,11 @@ export interface HackmonsInferencePokemonSnapshot {
   powerTrick?: boolean;
 
   /**
+   * Whether Tar Shot was on this Pokemon at the time, doubling the Fire damage it takes.
+   */
+  tarShot?: boolean;
+
+  /**
    * Whether Flash Fire had been lit (a Fire move absorbed) at the time, powering up its Fire moves.
    */
   flashFire?: boolean;

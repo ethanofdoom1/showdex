@@ -1773,6 +1773,25 @@ if (MODE === 'forward') {
   results.push({ name: 'tera-shell-off-terapagos', shelled: shelled[8], plain: plain[8], ok: shelled[8] === plain[8] });
 
   FAILED = results.some((result) => !result.ok);
+} else if (MODE === 'tarshot') {
+  // Tar Shot doubles the Fire damage its target takes and @smogon/calc has no notion of it. Reported from a
+  // real battle: a Meltan's Fire Blast did twice the modelled damage to a tarred Palkia
+  const spread = { nature: 'Modest', ivs: fullIvs, evs: stats(0, 0, 0, 252, 4, 252) };
+  const rolls = forwardMoveRolls(spread, 'Flamethrower', 90, 'Vaporeon');
+  // one hit before Tar Shot and one under it: a single spread only explains both if the second is doubled
+  const hits = (tarShot) => [
+    damageEvent({ id: 't1', turn: 1, moveName: 'Flamethrower', damage: rolls[8] }),
+    { ...damageEvent({ id: 't2', turn: 2, moveName: 'Flamethrower', damage: rolls[8] * 2 }), defenderSnapshot: { tarShot } },
+  ];
+
+  [['tarred', true], ['control-no-tar-shot', false]].forEach(([name, tarShot]) => {
+    const matches = (Object.values(inferHackmonsSpread(createState(name), hits(tarShot), 0))[0] || {}).estimate?.matches || [];
+    const outliers = matches.filter((m) => !!m.outlier).length;
+
+    results.push({ name, observed: [rolls[8], rolls[8] * 2], ranges: matches.map((m) => m.rollRange), outliers, ok: matches.length === 2 && (tarShot ? !outliers : !!outliers) });
+  });
+
+  FAILED = results.some((result) => !result.ok);
 } else if (MODE === 'metronome') {
   // the Metronome item raises damage 20% per consecutive earlier use of the same move (x2 from the fifth); the
   // parser already counts that streak per hit as attackerMoveRepeatCount. Reported from a real battle: a

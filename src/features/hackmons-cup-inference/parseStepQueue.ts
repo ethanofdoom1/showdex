@@ -266,6 +266,7 @@ const clonePokemonSnapshot = (
   boostedStat: snapshot?.boostedStat || null,
   slowStart: !!snapshot?.slowStart,
   powerTrick: !!snapshot?.powerTrick,
+  tarShot: !!snapshot?.tarShot,
   abilityEpoch: snapshot?.abilityEpoch || undefined,
   revealedAbility: snapshot?.revealedAbility || undefined,
   flashFire: !!snapshot?.flashFire,
@@ -1262,6 +1263,7 @@ const processChunk = (
       if (type === '-start' || type === '-end') {
         const volatile = ({
           powertrick: 'powerTrick',
+          tarshot: 'tarShot',
           embargo: 'embargoed',
           charge: 'charged',
         } as const)[effectId(parts[3])];

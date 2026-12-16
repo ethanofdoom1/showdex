@@ -1267,8 +1267,10 @@ const resolveEventTypeContext = (
   const moveId = formatId(moveName);
   const dexType = getGenDexForFormat(state.format)?.moves.get(moveId as never)?.type as Showdown.TypeName;
 
-  // Tera Shell forced this line "not very effective" whatever the move's type
-  if (!attacker || !defender?.types?.length || !dexType || event.defenderSnapshot?.teraShell) {
+  // Tera Shell forced this line "not very effective" whatever the move's type, and Tar Shot shifts a Fire
+  // line a step up, so neither says anything about the move's type
+  if (!attacker || !defender?.types?.length || !dexType || event.defenderSnapshot?.teraShell
+    || event.defenderSnapshot?.tarShot) {
     return null;
   }
 
@@ -1922,7 +1924,7 @@ const evaluateCandidateEvent = (
         && resolveEventHitCount(event) === 1
         && eventDamageCensored(event)
         && extractHitDistributions(result).length === 2;
-      const calculatedRolls = parentalBondParentOnly
+      const calcRolls = parentalBondParentOnly
         ? extractHitDistributions(result)[0]
         : critDistributions.length === critMask.length
           && plainDistributions.length === critMask.length
@@ -1930,6 +1932,11 @@ const evaluateCandidateEvent = (
             crit ? critDistributions[index] : plainDistributions[index]
           )))
           : extractDamageRolls(result);
+
+      // @smogon/calc has no Tar Shot: it's one more step of effectiveness against Fire (sim data/moves.ts)
+      const calculatedRolls = event.defenderSnapshot?.tarShot && (result.move?.type || move.type) === 'Fire'
+        ? calcRolls.map((roll) => roll * 2)
+        : calcRolls;
 
       if (event.maxHp === 100) {
         rolls = calculatedRolls;

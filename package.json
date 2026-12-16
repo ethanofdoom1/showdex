@@ -73,6 +73,7 @@
     "clean:ledger:chrome": "rimraf ./dist-ledger/chrome ./dist-ledger/*.chrome.zip",
     "clean:ledger:firefox": "rimraf ./dist-ledger/firefox ./dist-ledger/*.firefox.xpi",
     "ledger:serve": "node ./scripts/ledger-sink.mjs",
+    "ledger:replay": "node ./scripts/ledger-replay.mjs",
     "ledger:report": "node ./scripts/ledger-reconcile.mjs"
   },
   "config": {

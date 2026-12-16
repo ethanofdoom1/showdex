@@ -1208,3 +1208,31 @@ describe('residual Speed order', () => {
     ]);
   });
 });
+
+describe('Tar Shot', () => {
+  it('marks the target until it switches out', () => {
+    const { events } = parseHackmonsInferenceEvents([
+      '|gametype|singles',
+      '|switch|p1a: Palkia|Palkia-Origin, L65|225/225',
+      '|switch|p2a: Meltan|Meltan, L89|100/100',
+      '|turn|1',
+      '|move|p2a: Meltan|Tar Shot|p1a: Palkia',
+      '|-unboost|p1a: Palkia|spe|1',
+      '|-start|p1a: Palkia|Tar Shot',
+      '|turn|2',
+      '|move|p2a: Meltan|Fire Blast|p1a: Palkia',
+      '|-resisted|p1a: Palkia',
+      '|-damage|p1a: Palkia|164/225',
+      '|turn|3',
+      '|switch|p1a: Porygon|Porygon, L81|265/265',
+      '|turn|4',
+      '|switch|p1a: Palkia|Palkia-Origin, L65|164/225',
+      '|move|p2a: Meltan|Fire Blast|p1a: Palkia',
+      '|-resisted|p1a: Palkia',
+      '|-damage|p1a: Palkia|140/225',
+      '|turn|5',
+    ]);
+
+    expect(events.filter((event) => event.eventType !== 'speed').map((event) => !!event.defenderSnapshot?.tarShot)).toEqual([true, false]);
+  });
+});
